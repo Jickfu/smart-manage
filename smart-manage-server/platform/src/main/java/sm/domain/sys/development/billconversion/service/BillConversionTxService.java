@@ -44,6 +44,7 @@ class BillConversionTxService {
     private final CurrentUserContext user;
     private final ConversionPlanning planning;
     private final ConversionWriter writer;
+    private final List<sm.domain.sys.development.billconversion.contract.ConversionStatistics.Publication> statistics;
 
     record Input(ConversionSnapshot snapshot, BillDocument source, ConversionCompiler.Plan plan, List<ConversionIssueVO> issues) {
     }
@@ -61,7 +62,9 @@ class BillConversionTxService {
     public BillConversionEntity publish(ConversionPublishForm request) {
         var entity = writer.current(request.id(), request.version());
         ownership.requireLocalPublication("RULE", entity.getNumber());
-        return writer.publish(entity);
+        var published = writer.publish(entity);
+        statistics.forEach(consumer -> consumer.verify(published.getSourceKey(), published.getNumber()));
+        return published;
     }
 
     public List<ConversionIssueVO> validate(ConversionRuleForm rule) {

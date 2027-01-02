@@ -23,6 +23,7 @@ import {
   ruleColumns,
   sourceFields,
   ruleValueIssue,
+  ruleCanRead,
   type RuleColumn,
 } from './ruleOptions';
 import { RuleValue } from './RuleValue';
@@ -160,9 +161,7 @@ function RuleDialog({
   const assign = rule.action === 'ASSIGN';
   const check = operation(rule.action);
   const functions = useFunctions(assign);
-  const scoped = columns.filter(
-    (item) => item.entity.key === 'head' || item.entity === target?.entity,
-  );
+  const scoped = columns.filter((item) => target && ruleCanRead(target.entity, item.entity));
   function update(patch: Partial<BillRule>) {
     setWarning(undefined);
     if (patch.action || patch.targetId) setTyping({});

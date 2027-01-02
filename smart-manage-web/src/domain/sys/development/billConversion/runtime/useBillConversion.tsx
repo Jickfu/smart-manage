@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PermissionAction } from '@/domain/common/page/access/access';
 import { useUserStore } from '@/stores/user';
+import type { AllocationSource } from './types';
 import PushDialog from './PushDialog';
 import RelationsDialog from './RelationsDialog';
 
@@ -10,18 +11,21 @@ interface Options {
   active: boolean;
   canRead: boolean;
   pushBlocked?: boolean;
+  records?: AllocationSource[];
   onPushed?: () => void;
 }
 
 /** 两种单据都只传当前记录身份和版本，转换时由服务端按调用者重新读取源单。 */
 export function useBillConversion({
   objectKey,
-  record,
+  record: single,
+  records,
   active,
   canRead,
   pushBlocked,
   onPushed,
 }: Options) {
+  const record = single ?? records?.[0];
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const userId = useUserStore((state) => state.userInfo?.id);
   const [opened, setOpened] = useState<{
@@ -68,7 +72,7 @@ export function useBillConversion({
         {
           key: 'bill-relations',
           label: '上下游',
-          disabled: !enabled,
+          disabled: !enabled || !single,
           onClick: () => open('relations'),
         },
       ]
@@ -82,14 +86,20 @@ export function useBillConversion({
     (opened.mode === 'push' ? (
       <PushDialog
         bill={bill}
+        records={records}
         userId={opened.userId}
-        number={opened.number}
+        number={records && records.length > 1 ? records.length + ' 张源单' : opened.number}
         version={opened.version}
         onClose={onClose}
         onPushed={onPushed}
       />
     ) : (
-      <RelationsDialog bill={bill} number={opened.number} onClose={onClose} />
+      <RelationsDialog
+        version={opened.version}
+        bill={bill}
+        number={opened.number}
+        onClose={onClose}
+      />
     ));
   return { actions, available, dialog };
 }

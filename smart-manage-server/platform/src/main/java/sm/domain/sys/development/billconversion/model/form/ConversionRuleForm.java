@@ -21,7 +21,21 @@ public record ConversionRuleForm(
         @Schema(description = "字段映射") List<Mapping> mappings,
         @Schema(description = "按执行顺序绑定的插件") List<Plugin> plugins,
         @Schema(description = "允许同一张源单通过本规则多次主动下推") @JsonSetter(nulls = Nulls.AS_EMPTY) boolean allowRepeat,
-        @Schema(description = "目标保存时的累计反写") List<Writeback> writebacks) {
+        @Schema(description = "目标保存时的累计反写") List<Writeback> writebacks,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "按目标字段分单与合行") Grouping grouping) {
+    public ConversionRuleForm(int schemaVersion, Endpoint source, Endpoint target, Value bizDate, Filter condition, List<Entry> entries,
+            List<Mapping> mappings, List<Plugin> plugins, boolean allowRepeat, List<Writeback> writebacks) {
+        this(schemaVersion, source, target, bizDate, condition, entries, mappings, plugins, allowRepeat, writebacks, null);
+    }
+
+    @Schema(description = "按稳定字段标识执行的分组配置")
+    public record Grouping(@Schema(description = "单头分组依据，空集合合为一单") List<String> headFields,
+            @Schema(description = "合行依据，空集合保留源行") List<String> lineFields,
+            @Schema(description = "分配时由用户补充的目标字段") List<String> parameters,
+            @Schema(description = "非分组字段归并算法，默认要求一致") Map<String, String> reductions,
+            @Schema(description = "是否允许追加到兼容草稿") boolean append) {
+    }
+
     public ConversionRuleForm {
         writebacks = writebacks == null ? List.of() : writebacks;
     }

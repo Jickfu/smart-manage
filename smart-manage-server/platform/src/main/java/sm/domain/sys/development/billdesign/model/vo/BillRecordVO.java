@@ -65,7 +65,12 @@ public record BillRecordVO(
     public record Row(
             @Schema(description = "ID") Long id,
             @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values,
-            @Schema(description = "引用字段键与显示名的映射") Map<String, String> labels) {
+            @Schema(description = "引用字段键与显示名的映射") Map<String, String> labels,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "所属父分录行ID") Long parentRowId) {
+        public Row(Long id, Map<String, Object> values, Map<String, String> labels) {
+            this(id, values, labels, null);
+        }
+
         public Row(Long id, Map<String, Object> values) {
             this(id, values, Map.of());
         }

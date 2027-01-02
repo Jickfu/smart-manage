@@ -22,13 +22,18 @@ import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
 import sm.domain.sys.development.appsolution.service.ApplicationReleaseService;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.model.form.BillActionBatchForm;
+import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
+import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.domain.sys.development.billexchange.model.form.BillExchangeForm;
 import sm.domain.sys.development.billexchange.service.BillExchangeService;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
 import sm.test.BillConversionFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -68,6 +73,21 @@ class LeaveExchangePostgresTests extends BillConversionFixture {
             }
             assertThat(context.getBean(LeaveBillProvider.class)).isNotNull();
         }
+    }
+
+    @Test
+    void codeLeaveRejectsDesignCommandsBeforeAnyServiceDispatch() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var runtime = context.getBean(BillRuntimeService.class);
+            var command = new BillExecuteForm("demo.office.leave", 2, 1L, 1L, 1, "normalize");
+            var batch = new BillActionBatchForm(command.objectKey(), 2, 1L, command.command(), "GROUP", List.of(new BillActionBatchForm.Item(1L, 1)));
+            // 代码提供方只开放原生契约。即使管理员直接调用操作接口，也须在读取记录和派发处理器之前拒绝。
+            assertThat(assertThrows(BizException.class, () -> runtime.previewAction(command)).getMsg()).contains("代码定义");
+            assertThat(assertThrows(BizException.class, () -> runtime.execute(command)).getMsg()).contains("代码定义");
+            assertThat(assertThrows(BizException.class, () -> runtime.previewBatch(batch)).getMsg()).contains("代码定义");
+            assertThat(assertThrows(BizException.class, () -> runtime.executeBatch(batch)).getMsg()).contains("代码定义");
+        });
     }
 
     @Test

@@ -1,3 +1,4 @@
+import BillActionReport from './BillActionReport';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { Spin } from 'antd';
@@ -23,6 +24,7 @@ import { useBillDraw } from '../billConversion/runtime/useBillDraw';
 import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi } from './api';
 import BillExchangeActions from '../billExchange/BillExchangeActions';
+import { usePrintAction } from '../billPrint/usePrintAction';
 import BillTable from './BillTable';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
 import { allowsRowAction } from './rowActions';
@@ -230,6 +232,17 @@ function BillList({
   const exportNotice = canExport ? getExportLimitNotice(selected.length, list.total) : undefined;
   const loadError = (withTree && tree.error) || getBlockingQueryError(list.query);
   const readable = !master && canRead && !loadError;
+  const canPrint = readable && permissions.includes('print');
+  const printing = usePrintAction(
+    {
+      key: objectKey,
+      version: publishedVersion,
+      purpose: 'BILL',
+      ids: selected.map((row) => row.id),
+    },
+    canPrint && active,
+    list.query.isFetching || selected.length > 100,
+  );
   const notify: OperationEvent = (event, operation, rows) => {
     const result = invoke(event, () => handlers.notify('list.' + event, operation, rows));
     if (result === false) feedback.warning('列表界面插件已阻止本次操作，请检查所选记录');
@@ -240,6 +253,12 @@ function BillList({
     !readable || list.query.isFetching || remove.isPending,
     notify,
     selection.clearSelection,
+    (failed) =>
+      selection.retainFailed(
+        selection.selectedRecords
+          .filter(({ record }) => failed.has(record.id))
+          .map((item) => item.id),
+      ),
   );
   const masterActions = useMasterActions(
     published,
@@ -272,9 +291,10 @@ function BillList({
   const conversion = useBillConversion({
     objectKey,
     record: selectedBill,
+    records: selected,
     active,
     canRead: readable,
-    pushBlocked: list.query.isFetching || !allowsRowAction(selectedBill, 'push'),
+    pushBlocked: list.query.isFetching || !selected.every((item) => allowsRowAction(item, 'push')),
     onPushed: selection.clearSelection,
   });
   const deleteAction = (rows: BillRecord[], allowed: boolean): PermissionAction => ({
@@ -317,7 +337,7 @@ function BillList({
   const listButtons = commandsAt(definition, 'list');
   const standard = [...actions, ...(canDelete ? [deleteAction(selected, canRemove)] : [])];
   const toolbar = arrangeActions(listButtons, standard, (item) =>
-    commands.action(item, selectedBill),
+    commands.action(item, item.batchMode ? selected : selectedBill),
   );
   const defaults = standard.filter(
     (action) => !listButtons.some((item) => item.operation === action.key),
@@ -339,6 +359,7 @@ function BillList({
     (binding) => binding.enabled && binding.event === 'list.selectionChanged',
   );
   const multiSelect =
+    canPrint ||
     canExport ||
     needsCustomSelection ||
     canDelete ||
@@ -373,7 +394,16 @@ function BillList({
             )
           }
           onRetry={refresh}
-          tableNotice={exportNotice}
+          tableNotice={
+            needsCustomSelection &&
+            selected.length > 100 &&
+            listButtons.some((item) => item.batchMode)
+              ? {
+                  key: 'command-limit',
+                  title: '批量操作最多选择 100 张单据，当前已选 ' + selected.length + ' 张。',
+                }
+              : exportNotice
+          }
           toolbarExtra={
             (canImport || canExport) && (
               <BillExchangeActions
@@ -432,6 +462,7 @@ function BillList({
             ...draw.actions,
             ...defaults.filter((item) => !item.danger),
             ...toolbar,
+            ...printing.actions,
             ...conversion.actions,
             ...(history.available ? history.actions : []),
             { builtin: 'refresh' },
@@ -456,6 +487,7 @@ function BillList({
           onSelectChange={selection.setSelectedRowKeys}
           isRowSelectable={(row) =>
             canExport ||
+            canPrint ||
             conversion.available ||
             history.available ||
             needsSelection ||
@@ -465,10 +497,12 @@ function BillList({
           }
         />
         {draw.dialog}
+        {printing.dialog}
         {conversion.dialog}
       </div>
       {history.view}
       {history.dialog}
+      {commands.report && <BillActionReport {...commands.report} />}
     </>
   );
 }

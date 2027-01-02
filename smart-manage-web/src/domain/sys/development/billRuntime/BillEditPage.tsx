@@ -1,3 +1,5 @@
+import BillActionReport from './BillActionReport';
+import { useBillDraw } from '../billConversion/runtime/useBillDraw';
 import { inspectRules } from './businessRules';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +33,7 @@ import {
 import { BillEventContext } from './billEventContext';
 import { useBillCommands } from './useBillCommands';
 import { commandLabel } from './commandButtons';
+import { usePrintAction } from '../billPrint/usePrintAction';
 import { editCommands } from './commandModel';
 import { useBillFormHandlers } from './useBillFormHandlers';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
@@ -250,6 +253,30 @@ function BillEditor(
       if (detailQuery.isEnabled) void detailQuery.refetch();
     },
   });
+  const append = useBillDraw({
+    objectKey,
+    active: props.active,
+    canCreate:
+      !!source.detail &&
+      editable &&
+      canRead &&
+      source.detail.billStatus === 'A' &&
+      !!source.detail.entries &&
+      Object.keys(source.detail.entries).length > 0,
+    appendTo: source.detail,
+    disabled:
+      snapshot.editing || attachments.uploading || !!formPlugins.notice || detailQuery.isFetching,
+  });
+  const printing = usePrintAction(
+    {
+      key: objectKey,
+      version: publishedVersion,
+      purpose: 'BILL',
+      ids: source.detail ? [source.detail.id] : [],
+    },
+    props.active && canRead && can('print') && !!source.detail,
+    obsolete || detailQuery.isFetching,
+  );
   const conversion = useBillConversion({
     objectKey,
     record: source.detail,
@@ -315,7 +342,9 @@ function BillEditor(
                   // 联查和审批历史只在运行时提供，保持在业务按钮之后、退出之前。
                   if (item.operation === 'exit')
                     return [
+                      ...append.actions,
                       ...conversion.actions,
+                      ...printing.actions,
                       ...(history.available ? history.actions : []),
                       { builtin: 'exit' },
                     ];
@@ -369,12 +398,15 @@ function BillEditor(
               saving={mutation.isPending || commands.pending}
               onExit={exit}
             />
+            {printing.dialog}
+            {append.dialog}
             {conversion.dialog}
           </ReferenceResolutionContext.Provider>
         </BillEventContext.Provider>
       </div>
       {history.view}
       {history.dialog}
+      {commands.report && <BillActionReport {...commands.report} />}
     </>
   );
 }

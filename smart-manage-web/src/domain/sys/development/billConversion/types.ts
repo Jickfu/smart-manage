@@ -66,7 +66,15 @@ export interface Writeback {
   sourceFieldId?: string;
   targetFieldId?: string;
 }
+export interface Grouping {
+  headFields: string[];
+  lineFields: string[];
+  parameters: string[];
+  reductions: Record<string, string>;
+  append: boolean;
+}
 export interface Rule {
+  grouping?: Grouping;
   schemaVersion: 1;
   source: Endpoint;
   target: Endpoint;

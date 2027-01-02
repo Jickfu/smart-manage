@@ -37,6 +37,9 @@ export function useWorkspaceAccess(appNumber: string) {
   const catalog = design.can(billDesignAccess.permissions.catalog);
   const reports = {
     catalog: workspace.can(permissions.reportCatalog),
+    print: workspace.can(permissions.printTemplates),
+    savePrint: workspace.can(permissions.savePrintTemplate),
+    publishPrint: workspace.can(permissions.publishPrintTemplate),
     read: workspace.can(permissions.report),
     save: workspace.can(permissions.saveReport),
     publish: workspace.can(permissions.publishReport),

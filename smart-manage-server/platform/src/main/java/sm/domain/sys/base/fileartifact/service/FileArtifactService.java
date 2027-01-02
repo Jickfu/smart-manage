@@ -37,6 +37,12 @@ public class FileArtifactService implements FileArtifactGateway {
     private final FileArtifactTxService txService;
     private final FileStorageServiceFactory storageFactory;
     private final CurrentOperatorProvider currentOperatorProvider;
+    private org.springframework.beans.factory.ObjectProvider<sm.domain.sys.base.fileartifact.contract.OutputAccess> outputAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void outputAccess(org.springframework.beans.factory.ObjectProvider<sm.domain.sys.base.fileartifact.contract.OutputAccess> policies) {
+        this.outputAccess = policies;
+    }
 
     @Override
     public FileArtifactReference create(FileStoragePurpose purpose, String originalName, String mimeType,
@@ -106,7 +112,21 @@ public class FileArtifactService implements FileArtifactGateway {
     }
 
     public FileArtifactDownloadClaim claim(Long id) {
-        return txService.claim(id, currentOperatorProvider.getCurrentUserIdOrNull(), java.util.UUID.randomUUID().toString());
+        var claim = txService.claim(id, currentOperatorProvider.getCurrentUserIdOrNull(), java.util.UUID.randomUUID().toString());
+        if (FileStoragePurpose.BUSINESS_OUTPUT.name().equals(claim.artifact().getPurpose())) {
+            // 取得独占领取资格后、打开文件流之前按当前身份复核。授权失败须释放本次声明。
+            try {
+                var policy = outputAccess == null ? null : outputAccess.getIfAvailable();
+                if (policy == null) {
+                    throw new BizException(ResultEnum.PERMISSION_ERROR, "无法核实业务输出文件权限");
+                }
+                policy.authorize(id);
+            } catch (RuntimeException denied) {
+                releaseQuietly(claim, denied);
+                throw denied;
+            }
+        }
+        return claim;
     }
 
     public void complete(FileArtifactDownloadClaim claim) {
@@ -166,6 +186,10 @@ public class FileArtifactService implements FileArtifactGateway {
         // 过期扫描与下载声明可能交错。只有失效事务已提交，才允许删除对应的物理对象。
         if ("ACTIVE".equals(entity.getStatus()) && !txService.expire(entity)) {
             return;
+        }
+        if (FileStoragePurpose.BUSINESS_OUTPUT.name().equals(entity.getPurpose())) {
+            // 文件制品仅软删除。复核条件含用户输入，不能依赖外键级联，也不能因存储故障长期保留。
+            outputAccess.getObject().discard(entity.getId());
         }
         storageFactory.getService(entity.getStorageType()).delete(entity.getObjectKey());
         txService.markDeleted(entity);

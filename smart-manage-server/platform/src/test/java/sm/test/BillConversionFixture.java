@@ -47,6 +47,7 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillExecutionMapper;
 import sm.domain.sys.development.billdesign.mapper.BillFieldAccessMapper;
 import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -77,7 +78,7 @@ public abstract class BillConversionFixture {
     protected final JsonMapper json = JsonMapper.builder().build();
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
     protected final PostgresWriteFixture database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
-            BillResourceMapper.class, BillDesignMapper.class, BillFieldAccessMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
+            BillResourceMapper.class, BillDesignMapper.class, BillExecutionMapper.class, BillFieldAccessMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
             WorkspaceNavigationMapper.class, WorkspaceFormulaMapper.class, AppMapper.class, DomainMapper.class, FeatureMapper.class, MenuMapper.class, PermissionMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
     /** 可选领域可在同一事务、乐观锁与审计配置中注册自身单据的 Mapper。 */
@@ -111,6 +112,7 @@ public abstract class BillConversionFixture {
         context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
         context.register(BusinessResourceRegistry.class);
         context.registerBean(UserDataScopeReader.class, () -> this::dataScope);
+        context.registerBean(BillExecutionMapper.class, () -> session.getMapper(BillExecutionMapper.class));
         context.registerBean(BillFieldAccessMapper.class, () -> session.getMapper(BillFieldAccessMapper.class));
         context.registerBean(BillDesignMapper.class, () -> session.getMapper(BillDesignMapper.class));
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
@@ -128,6 +130,7 @@ public abstract class BillConversionFixture {
         context.register(ApplicationUseCheck.class, FeatureReferenceService.class, DomainReferenceService.class);
         context.scan("sm.domain.sys.base.app.service", "sm.domain.sys.base.permission.service", "sm.domain.sys.base.menu.service", "sm.domain.sys.base.menu.converter",
                 "sm.domain.sys.development.report.service",
+                "sm.domain.sys.development.billprint.service",
                 "sm.domain.sys.development.appworkspace.service", "sm.domain.sys.development.appworkspace.converter",
                 "sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         registerProviders();

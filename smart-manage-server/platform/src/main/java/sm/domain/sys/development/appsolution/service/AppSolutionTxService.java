@@ -21,6 +21,7 @@ import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.common.PublicationLimits;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
@@ -48,6 +49,7 @@ class AppSolutionTxService {
     private final DirectoryPublication directories;
     private final JsonMapper json;
     private final CurrentUserContext user;
+    private final PrintDelivery prints;
 
     /** 制品解包和格式检查已在事务外完成。回填预检需要在同一事务内核对单头、分录和引用。 */
     public SolutionPlanVO plan(SolutionPackage bundle) {
@@ -56,7 +58,7 @@ class AppSolutionTxService {
 
     public AppSolutionEntity save(SolutionSaveForm form) {
         SolutionChecks.identity(form.number(), form.name(), form.application());
-        var selected = new Selection(form.bills(), form.rules(), form.flows(), form.reports());
+        var selected = new Selection(form.bills(), form.rules(), form.flows(), form.reports(), form.prints());
         selected.verify(form.application());
         check(form.id() != null || form.version() == null, "新增方案不能指定并发版本");
         ledger.lock("number/" + form.number());
@@ -81,6 +83,7 @@ class AppSolutionTxService {
             checkedRule(number, selected);
         }
         selectedReports(selected);
+        selectedPrints(selected, false);
         workflows.selected(selected);
         entity.setName(form.name());
         entity.setMembers(json.writeValueAsString(selected));
@@ -106,6 +109,16 @@ class AppSolutionTxService {
         return rule;
     }
 
+    private List<PrintDelivery.Published> selectedPrints(Selection selected, boolean lock) {
+        return selected.prints().stream().map(key -> {
+            var print = prints.findPublished(key, lock);
+            check(print != null, "未找到已发布打印模板 " + key);
+            var template = print.definition();
+            check((template.report() ? selected.reports() : selected.bills()).contains(template.sourceKey()), "请同时选入模板来源 " + template.sourceKey());
+            return print;
+        }).toList();
+    }
+
     private List<Published<ReportDefinition>> selectedReports(Selection selected) {
         if (selected.reports().isEmpty()) {
             return List.of();
@@ -113,7 +126,13 @@ class AppSolutionTxService {
         return selected.reports().stream().map(key -> {
             var report = reports.find(key);
             check(report != null && report.version() > 0, "未找到已发布报表 " + key);
-            check(selected.bills().contains(report.definition().objectKey()), "请同时选择报表 " + key + " 的源单据 " + report.definition().objectKey());
+            var lines = report.definition().lines();
+            boolean chain = lines != null && lines.chain();
+            check(!chain || selected.rules().contains(lines.ruleNumber()), "请同时选择报表依赖的分次规则 " + key);
+            if (!selected.bills().contains(report.definition().objectKey())) {
+                check(lines != null, "请同时选择报表 " + key + " 的源单据 " + report.definition().objectKey());
+                reports.codeSource(report.definition());
+            }
             return report;
         }).toList();
     }
@@ -153,7 +172,7 @@ class AppSolutionTxService {
         }
         String description = form.description() == null ? "" : form.description().strip();
         byte[] bytes = archive.create(entity, form.release(), description, objects, conversions, workflows.export(selection, objects, conversions),
-                directory.directory(), selectedReports(selection), directory.home(), SolutionMigrations.history(bills, objects));
+                directory.directory(), selectedReports(selection), directory.home(), SolutionMigrations.history(bills, objects), selectedPrints(selection, true));
         // 发布前用接收端相同的格式读取一次，检查清单、摘要、引用顺序、来源规则版本。
         var bundle = archive.parse(bytes);
         // 单据和规则可在另一个页签独立换版。持锁比对制品，避免把用户没看过的新版本冻结进方案。

@@ -153,6 +153,7 @@ class SolutionLedger implements SolutionOwnership {
         selection.bills().forEach(key -> expected.add(SolutionPackage.BILL + "/" + key));
         selection.rules().forEach(key -> expected.add(SolutionPackage.RULE + "/" + key));
         selection.reports().forEach(key -> expected.add(SolutionPackage.REPORT + "/" + key));
+        selection.prints().forEach(key -> expected.add(SolutionPackage.PRINT + "/" + key));
         if (home != null) {
             expected.add(SolutionPackage.HOME + "/" + home);
         }
@@ -164,13 +165,13 @@ class SolutionLedger implements SolutionOwnership {
             SELECT kind,resource_key,local_version,digest,lineage FROM t_sys_app_solution_member
             WHERE (lineage=? AND (NOT ? OR kind<>'HOME'))
                OR (kind='BILL' AND resource_key=ANY(?)) OR (kind='RULE' AND resource_key=ANY(?)) OR (kind='FLOW' AND resource_key=ANY(?))
-               OR (kind='REPORT' AND resource_key=ANY(?)) OR (kind='HOME' AND resource_key=?)
+               OR (kind='PRINT' AND resource_key=ANY(?)) OR (kind='REPORT' AND resource_key=ANY(?)) OR (kind='HOME' AND resource_key=?)
             """, (row, index) -> {
             var item = new Baseline(row.getString(1), row.getString(2), row.getInt(3), row.getString(4));
             check(lineage.equals(row.getString(5)), "资源已经由其他方案管理 " + item.key());
             check(expected.contains(item.identity()), "不能移除已发布的受管资源 " + item.key());
             return item;
-        }, lineage, draft, selection.bills().toArray(String[]::new), selection.rules().toArray(String[]::new), flowKeys, selection.reports().toArray(String[]::new), home)
+        }, lineage, draft, selection.bills().toArray(String[]::new), selection.rules().toArray(String[]::new), flowKeys, selection.prints().toArray(String[]::new), selection.reports().toArray(String[]::new), home)
                 .stream().collect(Collectors.toMap(Baseline::identity, value -> value));
     }
 

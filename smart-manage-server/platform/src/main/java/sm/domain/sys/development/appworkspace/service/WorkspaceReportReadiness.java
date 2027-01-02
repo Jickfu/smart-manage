@@ -115,8 +115,12 @@ class WorkspaceReportReadiness {
     private boolean checkReport(ReadinessCheck check, long appId, Release release, ReadinessSubject subject, Scenario scenario, Consumer<ReadinessCheck> menu) {
         try {
             var spec = reports.verify(appId, release);
-            var source = bills.inspectStatistic(spec, subject == null ? null : subject.orgId(),
-                    subject == null || !subject.active() || subject.admin() ? null : subject.userId());
+            var orgId = subject == null ? null : subject.orgId();
+            var userId = subject == null || !subject.active() || subject.admin() ? null : subject.userId();
+            var lines = release.definition().lines();
+            var source = lines == null
+                    ? bills.inspectStatistic(spec, orgId, userId)
+                    : bills.inspectProjection(spec.objectKey(), spec.version(), lines.fields(spec.fieldId()), orgId, userId);
             check.pass("统计来源", "报表版本 " + release.version() + "，来源 " + source.sourceName() + " 版本 " + spec.version(), "REPORT");
             if (subject != null && !subject.active()) {
                 return false;

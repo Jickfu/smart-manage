@@ -14,6 +14,7 @@ import sm.domain.sys.development.billdesign.contract.BillConstantQuery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillDraftEditor;
 import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
 import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
@@ -39,7 +40,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.requireCon
  */
 @Component
 @RequiredArgsConstructor
-class DefaultBillObjectGateway implements BillObjectGateway {
+class DefaultBillObjectGateway implements BillObjectGateway, BillDraftEditor {
     private final CodeBillCatalog codeBills;
     private final BillDesignMapper mapper;
     private final CurrentUserContext user;
@@ -287,5 +288,23 @@ class DefaultBillObjectGateway implements BillObjectGateway {
                 check(writable.contains(key), "草稿字段不存在或由目标单据维护：" + key);
             }
         }
+    }
+
+    @Override
+    public BillDraftEditor.Preview prepareAmend(BillDraftEditor.Change change) {
+        return metadata.prepareAmend(editAccess(change), change);
+    }
+
+    @Override
+    public BillDraftReceipt amend(BillDraftEditor.Change change) {
+        return metadata.amend(editAccess(change), change);
+    }
+
+    private BillRuntimeReader.Access editAccess(BillDraftEditor.Change change) {
+        requireContext(change.objectKey(), change.definitionVersion());
+        check(!codeBills.contains(change.objectKey()), "代码单据未开放分录追加");
+        var access = bill(change.objectKey(), change.definitionVersion(), "save");
+        check(access.orgId() == change.orgId() && access.permissions().contains("detail"), "无权访问目标单据");
+        return access;
     }
 }

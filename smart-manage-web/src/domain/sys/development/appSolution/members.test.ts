@@ -34,6 +34,47 @@ const first = { key: 'createExpense', name: '出差审批', source: travel.key, 
 const second = { ...first, version: 2, rules: [rule.key] };
 
 describe('方案成员', () => {
+  it('模板带入报表、计量规则和目标单据，代码来源仅保留外部依赖', () => {
+    const codeKey = 'demo.office.code-request';
+    const totals = {
+      ...expense,
+      key: 'demo.office.progress',
+      name: '执行进度',
+      source: codeKey,
+      codeKey,
+      rules: [rule.key],
+    };
+    const print = {
+      ...expense,
+      key: 'demo.office.progress_print',
+      name: '进度明细',
+      source: totals.key,
+      printPurpose: 'REPORT' as const,
+    };
+    const options = applicationResources(
+      {
+        ...catalog,
+        rules: [{ ...rule, codeKey, source: codeKey }],
+        reports: [totals],
+        prints: [print],
+      },
+      'demo.office',
+    );
+    const members = memberSelection(
+      options.filter((item) => item.kind === 'PRINT'),
+      options,
+    );
+    expect(members).toEqual({
+      prints: [print.key],
+      reports: [totals.key],
+      bills: [expense.key],
+      rules: [rule.key],
+      flows: [],
+    });
+    expect(publicationVersions(selectedResources(options, members))).toMatchObject({
+      'PRINT:demo.office.progress_print': 3,
+    });
+  });
   it('报表加入时补齐同应用单据，整包确认使用带类型版本键，首页只随目录交付', () => {
     const report = { ...expense, name: '申请统计', key: 'demo.office.totals', source: travel.key };
     const options = applicationResources(

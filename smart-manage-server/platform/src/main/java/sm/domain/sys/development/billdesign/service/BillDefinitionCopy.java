@@ -29,7 +29,7 @@ final class BillDefinitionCopy {
 
     static BillDefinitionForm rewrite(BillDefinitionForm source, String key, String name, Map<String, String> tables, UnaryOperator<BillObjectRef> rebind) {
         var sections = source.entities().stream().map(section -> new Section(section.id(), section.key(), section.name(),
-                tables.getOrDefault(section.id(), section.tableName()), section.fields().stream().map(field -> rebind(field, rebind)).toList())).toList();
+                tables.getOrDefault(section.id(), section.tableName()), section.fields().stream().map(field -> rebind(field, rebind)).toList(), section.parentEntryId(), section.parentQuantityFieldId(), section.quantityFieldId())).toList();
         return new BillDefinitionForm(key, name, sections, source.layout(), source.listFields(), source.operations(), source.plugins(), source.listView(),
                 source.workflowEnabled(), source.masterData(), source.numbering(), source.attachments(), source.dataPolicy(), source.sourceLockedFields(), source.rules(), source.commands());
     }

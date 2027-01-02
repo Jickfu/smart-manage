@@ -16,6 +16,13 @@ public record BillLookup(String name, Map<Long, Item> items, Map<String, Set<Str
         return fieldId != null && readableEntryFields.getOrDefault(entryId, Set.of()).contains(fieldId);
     }
 
-    public record Item(String number, boolean editable) {
+    public record Item(String number, boolean editable, String billStatus, boolean awaitingApproval) {
+        public Item(String number, boolean editable, String billStatus) {
+            this(number, editable, billStatus, false);
+        }
+
+        public Item(String number, boolean editable) {
+            this(number, editable, null);
+        }
     }
 }

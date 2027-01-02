@@ -4,6 +4,8 @@ import type { ListPageQueryParams } from '@/domain/common/page/list/useListPageQ
 import type { BillHistoryItem } from '@/domain/common/registry/domainExtensions';
 import type { PageData, Result } from '@/types/api';
 import type {
+  BillActionResult,
+  BillButtonCommand,
   BillDefinition,
   BillOption,
   BillRecord,
@@ -44,6 +46,45 @@ export const billApi = {
     request
       .post<Result<BillRecord>>(`${path}/detail`, { ...published, id })
       .then((response) => response.data.data),
+  previewAction: async (
+    published: BillVersion & { expectedOrgId: string },
+    records: BillRecord[],
+    command: BillButtonCommand,
+  ) => {
+    if (records.length === 1) {
+      const { id, version } = records[0]!;
+      const response = await request.post<Result<BillActionResult>>(path + '/previewAction', {
+        ...published,
+        id,
+        version,
+        command: command.id,
+      });
+      return [response.data.data];
+    }
+    const response = await request.post<Result<BillActionResult[]>>(path + '/previewBatch', {
+      ...published,
+      command: command.id,
+      batchMode: command.batchMode,
+      records: records.map(({ id, version }) => ({ id, version })),
+    });
+    return response.data.data;
+  },
+  executeBatch: async (
+    published: BillVersion & { expectedOrgId: string },
+    records: BillRecord[],
+    command: BillButtonCommand,
+  ) => {
+    const response = await request.post<Result<{ records: BillActionResult[] }>>(
+      path + '/executeBatch',
+      {
+        ...published,
+        command: command.id,
+        batchMode: command.batchMode,
+        records: records.map(({ id, version }) => ({ id, version })),
+      },
+    );
+    return response.data.data.records;
+  },
   execute: (
     published: BillVersion & { expectedOrgId: string },
     { id, version }: BillRecord,

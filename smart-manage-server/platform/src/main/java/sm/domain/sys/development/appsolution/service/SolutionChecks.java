@@ -74,7 +74,11 @@ final class SolutionChecks {
     }
 
     record Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows,
-            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> reports) {
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> reports, @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> prints) {
+        Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows, List<String> reports) {
+            this(bills, rules, flows, reports, List.of());
+        }
+
         Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows) {
             this(bills, rules, flows, List.of());
         }
@@ -82,8 +86,9 @@ final class SolutionChecks {
         Selection {
             // 旧草稿没有流程或报表选择，未选新资源时仍能发布原格式。
             flows = flows == null ? List.of() : flows;
+            prints = prints == null ? List.of() : prints;
             reports = reports == null ? List.of() : reports;
-            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() + reports.size() <= 100, "请至少选择一项单据或基础资料，每个方案最多100项资源");
+            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() + reports.size() + prints.size() <= 100, "请至少选择一项单据或基础资料，每个方案最多100项资源");
             check(Stream.concat(bills.stream(), reports.stream()).allMatch(DesignApplications::pageKey)
                     && rules.stream().allMatch(key -> key != null && key.matches("[a-z][a-zA-Z0-9_]{0,63}")), "方案资源编码无效");
             // 单据与报表共用功能、菜单及权限前缀，不允许两个成员预占同一页面。
@@ -96,10 +101,12 @@ final class SolutionChecks {
             bills = bills.stream().sorted().toList();
             rules = rules.stream().sorted().toList();
             reports = reports.stream().sorted().toList();
+            check(prints.stream().allMatch(DesignApplications::pageKey) && prints.stream().distinct().count() == prints.size(), "模板编码无效或重复");
+            prints = prints.stream().sorted().toList();
         }
 
         void verify(String application) {
-            check(pages().stream().allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据、基础资料和报表");
+            check(Stream.concat(pages().stream(), prints.stream()).allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据、基础资料和报表");
         }
 
         List<String> pages() {

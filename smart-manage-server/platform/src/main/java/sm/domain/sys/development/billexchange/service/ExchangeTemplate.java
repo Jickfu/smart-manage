@@ -27,6 +27,8 @@ final class ExchangeTemplate {
     static final String PARENT = "parentNumber";
     static final String ENABLED = "enabled";
     static final String STATUS = "billStatus";
+    static final String ROW_KEY = "#row";
+    static final String OWNER_KEY = "#owner";
 
     record Binding(String key, String title, String entity, Field field) {
     }
@@ -64,6 +66,12 @@ final class ExchangeTemplate {
         }
         fields("head", "", definition.fields());
         for (var entry : definition.entries()) {
+            if (definition.entries().stream().anyMatch(item -> entry.id().equals(item.parentEntryId()))) {
+                column(entry.key() + ROW_KEY, entry.name() + ".行标识", true, "同一单据的该分录内唯一，仅在文件中使用", entry.key(), null);
+            }
+            if (entry.parentEntryId() != null) {
+                column(entry.key() + OWNER_KEY, entry.name() + ".父行标识", true, "填写对应父分录的行标识，不按位置配对", entry.key(), null);
+            }
             fields(entry.key(), entry.name() + ".", entry.fields());
         }
     }

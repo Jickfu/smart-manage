@@ -4,7 +4,8 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { billStatusOptions } from '../../billRuntime/listModel';
 import ReportChart from '../../report/ReportChart';
 import type { ReportDefinition, ReportSource, ReportStatus } from '../../report/types';
-import { bindSource, bindValue, dependencyIssue } from './designModel';
+import { bindSource, bindValue, dependencyIssue, numericFields } from './designModel';
+import LineFields from './LineFields';
 
 function Field({
   label,
@@ -44,6 +45,11 @@ export default function ReportFields({
   const source = sources?.find((item) => item.objectKey === model.objectKey);
   const issue = sources && model.objectKey && dependencyIssue(model, source);
   const statuses = billStatusOptions(source?.workflow);
+  const metrics = model.lines
+    ? numericFields(
+        source?.entries?.find((entry) => entry.id === model.lines?.entryId)?.fields ?? [],
+      ).filter((field) => model.lines?.columns.includes(field.id))
+    : source?.fields;
   const update = (next: Partial<ReportDefinition>) => onChange({ ...model, ...next });
   const groups = (
     model.grouping === 'STATUS'
@@ -116,15 +122,21 @@ export default function ReportFields({
               onChange={(value) => update({ statuses: value })}
             />
           </Field>
-          <Field label="合计字段">
+          {source && <LineFields source={source} model={model} onChange={onChange} />}
+          <Field label={model.lines?.mode === 'PROGRESS' ? '原始数量' : '合计字段'}>
             <Select<string>
               aria-label="合计字段"
               allowClear
-              disabled={disabled || !source}
-              placeholder="仅统计单据数"
+              disabled={
+                disabled ||
+                !source ||
+                model.lines?.mode === 'ALLOCATION' ||
+                model.lines?.mode === 'PROGRESS'
+              }
+              placeholder={model.lines ? '仅统计行数' : '仅统计单据数'}
               showSearch={{ optionFilterProp: 'label' }}
               value={model.fieldId ?? undefined}
-              options={source?.fields.map((item) => ({
+              options={metrics?.map((item) => ({
                 value: item.id,
                 label:
                   item.name + ' · ' + (item.type === 'INTEGER' ? '整数' : item.scale + ' 位小数'),
@@ -133,7 +145,7 @@ export default function ReportFields({
                 onChange(
                   bindValue(
                     model,
-                    source?.fields.find((item) => item.id === value),
+                    metrics?.find((item) => item.id === value),
                   ),
                 )
               }

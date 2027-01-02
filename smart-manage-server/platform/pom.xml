@@ -20,6 +20,18 @@
             <artifactId>commonmark-ext-gfm-tables</artifactId>
             <version>${commonmark.version}</version>
         </dependency>
+        <!-- 服务端排版和子集字体嵌入，PDF 解析与绘图仅在 billprint 内部使用。 -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+        </dependency>
+        <!-- 服务端编码 Code 128 与二维码，仅依赖核心库。 -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>${zxing.version}</version>
+        </dependency>
         <!-- Spring MVC -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

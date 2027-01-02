@@ -268,7 +268,9 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
             assertThat(result.status()).as(result.message()).isEqualTo("SUCCESS");
             assertThat(installer.install(install)).isEqualTo(result);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_menu WHERE component IN ('demo/office/travel', 'demo/office/expense')", Integer.class)).isEqualTo(2);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_permission WHERE number LIKE 'demo:office:travel:%' OR number LIKE 'demo:office:expense:%'", Integer.class)).isEqualTo(14);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_permission WHERE number LIKE 'demo:office:travel:%' OR number LIKE 'demo:office:expense:%'", Integer.class)).isEqualTo(16);
+            assertThat(jdbc.queryForList("SELECT number FROM t_sys_permission WHERE number IN ('demo:office:travel:print','demo:office:expense:print')", String.class))
+                    .containsExactlyInAnyOrder("demo:office:travel:print", "demo:office:expense:print");
             assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM pg_tables WHERE schemaname='public'
                 AND tablename IN ('t_demo_travel','t_demo_travel_cost','t_demo_travel_refs','t_demo_expense','t_demo_expense_cost')

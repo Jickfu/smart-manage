@@ -25,6 +25,7 @@ class ReportDesignTxService {
     private final ReportWriter writer;
     private final SolutionOwnership ownership;
     private final WorkspaceGrouping grouping;
+    private final sm.domain.sys.development.billprint.contract.PrintDelivery prints;
 
     public ReportDesignVO save(ReportForms.Save form) {
         String app = validate(form.definition());
@@ -54,6 +55,7 @@ class ReportDesignTxService {
         ownership.requireLocalPublication("REPORT", key);
         var model = writer.resolve(state.draft(), state.draft().sourceVersion(), state);
         check(!model.equals(state.released()), "报表没有待发布的修改");
+        check(prints.affected(java.util.Set.of(key)).isEmpty(), "请在协同发布中一并重绑启用的打印模板");
         var home = store.home(form.application()).released();
         if (home != null && model.fieldId() == null) {
             check(home.cards().stream().noneMatch(card -> key.equals(card.reportKey()) && "TOTAL".equals(card.kind())), "首页仍使用本报表的合计指标，请先调整并发布首页");

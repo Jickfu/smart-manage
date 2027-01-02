@@ -197,6 +197,10 @@ final class BillTableSchema {
         String constraints = isHead(entity)
                 ? "UNIQUE (org_id, number), " + statusCheck(definition)
                 : "UNIQUE (parent_id, sort), FOREIGN KEY (parent_id) REFERENCES " + table(definition, definition.entities().getFirst()) + " (id)";
+        if (entity.parentEntryId() != null) {
+            // 聚合统一保存，删除时先移除父行、再处理子表，事务结束前必须全部满足外键。
+            constraints += ", FOREIGN KEY (parent_row_id) REFERENCES " + entryOwner(definition, entity) + "(id) DEFERRABLE INITIALLY DEFERRED";
+        }
         return "CREATE TABLE " + name + " (" + fields + ", PRIMARY KEY (id), " + constraints + ")";
     }
 
@@ -252,6 +256,9 @@ final class BillTableSchema {
             columns.put("version", new Column(new Shape("integer", true, "0"), "乐观锁版本"));
         } else {
             columns.put("parent_id", new Column("bigint", "主单ID"));
+            if (entity.parentEntryId() != null) {
+                columns.put("parent_row_id", new Column("bigint", "所属父分录行ID"));
+            }
             columns.put("sort", new Column("integer", "行序号"));
         }
         for (Field field : entity.fields()) {
@@ -274,18 +281,26 @@ final class BillTableSchema {
             String name = table(installed, entity);
             verifyColumns(name, columns(installed, entity));
             String parent = table(installed, installed.entities().getFirst());
-            verifyKeys(parent, name, keys(installed, entity));
+            verifyKeys(parent, name, keys(installed, entity), entryOwner(installed, entity));
             if (isHead(entity)) {
                 verifyOwnerIndex(installed, entity, name);
             }
             if (relations(entity)) {
                 verifyColumns(relationTable(name), referenceColumns());
-                verifyKeys(name, relationTable(name), referenceKeys(entity));
+                verifyKeys(name, relationTable(name), referenceKeys(entity), name);
             }
         }
     }
 
+    static String entryOwner(BillDefinitionForm model, Section entity) {
+        return table(model, entity.parentEntryId() == null ? model.entities().getFirst() : BillEntryLinks.parent(model, entity));
+    }
+
     static Set<String> keys(BillDefinitionForm installed, Section entity) {
+        if (entity.parentEntryId() != null) {
+            return Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)",
+                    "FOREIGN KEY (parent_row_id) REFERENCES " + BillEntryLinks.parent(installed, entity).tableName() + "(id) DEFERRABLE INITIALLY DEFERRED");
+        }
         return installed.hasMasterData()
                 ? Set.copyOf(masterDataKeys(installed, entity.tableName()))
                 : isHead(entity)
@@ -326,22 +341,22 @@ final class BillTableSchema {
         return actual;
     }
 
-    private void verifyKeys(String parent, String name, Set<String> expected) {
-        var constraints = actualKeys(parent, name);
+    private void verifyKeys(String parent, String name, Set<String> expected, String entryOwner) {
+        var constraints = actualKeys(parent, name, entryOwner);
         if (constraints.size() != expected.size() || !expected.containsAll(constraints)) {
             throw conflict("已安装表的实际约束与发布版本不一致：" + name);
         }
     }
 
-    List<String> actualKeys(String parent, String name) {
+    List<String> actualKeys(String parent, String name, String entryOwner) {
         // PostgreSQL 18 起非空约束也进入 pg_constraint。已验证的非空性由 verifyColumns 核对，未验证的仍属结构漂移。
         return jdbc.queryForList("""
-                SELECT CASE WHEN contype = 'f' AND confrelid <> pg_catalog.to_regclass(?) THEN 'foreign table mismatch'
+                SELECT CASE WHEN contype = 'f' AND confrelid NOT IN (pg_catalog.to_regclass(?),pg_catalog.to_regclass(?)) THEN 'foreign table mismatch'
                             WHEN contype = 'f' THEN replace(pg_catalog.pg_get_constraintdef(oid), 'REFERENCES public.', 'REFERENCES ')
                             ELSE pg_catalog.pg_get_constraintdef(oid) END
                 FROM pg_catalog.pg_constraint WHERE conrelid = pg_catalog.to_regclass(?)
                   AND (contype <> 'n' OR NOT convalidated)
-                """, String.class, parent, name);
+                """, String.class, parent, entryOwner, name);
     }
 
     private void verifyOwnerIndex(BillDefinitionForm installed, Section entity, String name) {

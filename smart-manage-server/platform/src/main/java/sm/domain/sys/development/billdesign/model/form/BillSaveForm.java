@@ -44,14 +44,21 @@ public record BillSaveForm(
     public record Row(
             @Schema(description = "ID") Long id,
             @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values,
-            @JsonIgnore @Schema(hidden = true, description = "仅供内部建单回执识别的临时行键") String temporaryKey) {
+            @JsonIgnore @Schema(hidden = true, description = "仅供内部建单回执识别的临时行键") String temporaryKey,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "新增分录行在本次编辑中的临时标识") String clientKey,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "已有父分录行ID") Long parentRowId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "新增父分录行的临时标识") String parentRowKey) {
+        public Row(Long id, Map<String, Object> values, String temporaryKey) {
+            this(id, values, temporaryKey, null, null, null);
+        }
+
         public Row(Long id, Map<String, Object> values) {
             this(id, values, null);
         }
 
         /** 分录补默认值、联动后仍保留原行身份，不能按内容或最终行序反推。 */
         public Row withValues(Map<String, Object> prepared) {
-            return new Row(id, prepared, temporaryKey);
+            return new Row(id, prepared, temporaryKey, clientKey, parentRowId, parentRowKey);
         }
     }
 }

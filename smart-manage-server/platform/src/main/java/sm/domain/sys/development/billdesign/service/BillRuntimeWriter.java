@@ -41,6 +41,11 @@ class BillRuntimeWriter {
     }
 
     /** 导入预检与普通新增共用规则和校验，跳过下推专用的冻结前检查。 */
+    Prepared prepareAction(BillRuntimeReader.Access access, BillSaveForm form) {
+        check(form.id() != null && form.version() != null, "操作预览只接受已保存的单据");
+        return prepare(access, form, Mode.PREPARE_SAVE);
+    }
+
     Prepared prepareSave(BillRuntimeReader.Access access, BillSaveForm form) {
         check(form.id() == null && form.version() == null, "只能预检新增记录");
         return prepare(access, form, Mode.PREPARE_SAVE);
@@ -84,11 +89,11 @@ class BillRuntimeWriter {
                 if (row.id() != null) {
                     mapped.add(row);
                 } else if (written == null) {
-                    mapped.add(row.temporaryKey() != null ? row : new BillSaveForm.Row(null, row.values(), "new-" + mapped.size()));
+                    mapped.add(row.temporaryKey() != null ? row : new BillSaveForm.Row(null, row.values(), row.clientKey() != null ? row.clientKey() : "internal:" + mapped.size(), row.clientKey(), row.parentRowId(), row.parentRowKey()));
                 } else {
                     var realId = written.temporaryIds().get(key).get(row.temporaryKey());
                     check(realId != null, "未取得分录保存回执");
-                    mapped.add(new BillSaveForm.Row(realId, row.values()));
+                    mapped.add(new BillSaveForm.Row(realId, row.values(), null, null, row.parentRowId(), row.parentRowKey()));
                 }
             }
             entries.put(key, mapped);

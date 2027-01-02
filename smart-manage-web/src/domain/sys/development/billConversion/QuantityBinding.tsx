@@ -27,7 +27,7 @@ export default function QuantityBinding({
     (item) => item !== entry && item.mode === 'EACH' && item.sourceEntryId === entry.sourceEntryId,
   );
   const valid =
-    !!value.allowRepeat &&
+    (!!value.allowRepeat || !!value.grouping) &&
     !shared &&
     pairs.some(
       (item) =>
@@ -43,7 +43,7 @@ export default function QuantityBinding({
   return (
     <Flex align="center" gap="small" wrap>
       <span>分次下推</span>
-      {value.allowRepeat && !shared && !!pairs.length && (
+      {(value.allowRepeat || value.grouping) && !shared && !!pairs.length && (
         <Select<string>
           className="sm-conversion-writeback-picker"
           aria-label="分次下推数量映射"
@@ -63,7 +63,7 @@ export default function QuantityBinding({
             清除数量控制
           </Button>
         </>
-      ) : !value.allowRepeat ? (
+      ) : !value.allowRepeat && !value.grouping ? (
         <Button type="link" size="small" disabled={disabled} onClick={onRepeat}>
           先到“下推与反写”开启允许重复下推
         </Button>

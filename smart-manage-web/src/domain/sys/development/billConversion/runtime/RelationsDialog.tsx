@@ -1,3 +1,4 @@
+import Reallocation from './Reallocation';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Table } from 'antd';
@@ -57,14 +58,22 @@ function RelationRows({ rows }: Pick<BillRelation, 'rows'>) {
 }
 
 export default function RelationsDialog({
-  bill,
-  number,
+  bill: original,
+  number: originalNumber,
+  version,
   onClose,
 }: {
   bill: BillIdentity;
+  version?: number;
   number: string;
   onClose: () => void;
 }) {
+  const [path, setPath] = useState<BillRelation[]>([]);
+  const last = path.at(-1);
+  const bill = last
+    ? { id: last.id, objectKey: last.objectKey, expectedOrgId: original.expectedOrgId }
+    : original;
+  const number = last?.number ?? originalNumber;
   const openBill = useOpenBill();
   const [opening, setOpening] = useState<BillRelation>();
   const query = useQuery({
@@ -88,67 +97,100 @@ export default function RelationsDialog({
       onCancel={onClose}
       closeDisabled={!!opening}
       footer={
-        <Button disabled={!!opening} onClick={onClose}>
-          关闭
-        </Button>
+        <>
+          {' '}
+          {last && (
+            <Button disabled={!!opening} onClick={() => setPath(path.slice(0, -1))}>
+              返回上级
+            </Button>
+          )}
+          <Button disabled={!!opening} onClick={onClose}>
+            关闭
+          </Button>
+        </>
       }
     >
       {error ? (
         <RequestErrorState error={error} onRetry={() => void query.refetch()} />
       ) : (
-        <Table<BillRelation>
-          size="small"
-          rowKey={(row) => [row.direction, row.objectKey, row.id].join(':')}
-          dataSource={query.data}
-          pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
-          loading={query.isPending || query.isFetching}
-          locale={{ emptyText: '暂无可查看的上下游单据' }}
-          scroll={{ x: 860 }}
-          expandable={{
-            rowExpandable: (row) => row.rows.length > 0,
-            expandedRowRender: (row) => <RelationRows rows={row.rows} />,
-          }}
-          columns={[
-            {
-              title: '方向',
-              dataIndex: 'direction',
-              ellipsis: true,
-              width: 72,
-              render: (value: BillRelation['direction']) =>
-                value === 'UPSTREAM' ? '上游' : '下游',
-            },
-            { title: '单据类型', dataIndex: 'name', ellipsis: true },
-            {
-              title: '单据编号',
-              dataIndex: 'number',
-              width: 215,
-              ellipsis: true,
-              render: (value: string, row) =>
-                row.deleted ? (
-                  value + '（已删除）'
-                ) : (
+        <>
+          {!last && version != null && query.data && (
+            <Reallocation bill={bill} version={version} relations={query.data} onDone={onClose} />
+          )}
+          <Table<BillRelation>
+            size="small"
+            rowKey={(row) => row.relationId ?? [row.direction, row.objectKey, row.id].join(':')}
+            dataSource={query.data}
+            pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+            loading={query.isPending || query.isFetching}
+            locale={{ emptyText: '暂无可查看的上下游单据' }}
+            scroll={{ x: 860 }}
+            expandable={{
+              rowExpandable: (row) => row.rows.length > 0,
+              expandedRowRender: (row) => <RelationRows rows={row.rows} />,
+            }}
+            columns={[
+              {
+                title: '方向',
+                dataIndex: 'direction',
+                ellipsis: true,
+                width: 72,
+                render: (value: BillRelation['direction']) =>
+                  value === 'UPSTREAM' ? '上游' : '下游',
+              },
+              { title: '单据类型', dataIndex: 'name', ellipsis: true },
+              {
+                title: '单据编号',
+                dataIndex: 'number',
+                width: 215,
+                ellipsis: true,
+                render: (value: string, row) =>
+                  row.deleted ? (
+                    value + '（已删除）'
+                  ) : (
+                    <Button
+                      size="small"
+                      type="link"
+                      loading={opening === row}
+                      disabled={!!opening && opening !== row}
+                      onClick={() => void open(row)}
+                    >
+                      {value}
+                    </Button>
+                  ),
+              },
+              { title: '转换规则', dataIndex: 'ruleName', ellipsis: true },
+              {
+                title: '版本',
+                dataIndex: 'publishedVersion',
+                ellipsis: true,
+                width: 70,
+                render: (value: number) => 'V' + value,
+              },
+              { title: '下推时间', dataIndex: 'createdAt', width: 176, ellipsis: true },
+              {
+                title: '操作',
+                width: 90,
+                render: (_, row) => (
                   <Button
-                    size="small"
                     type="link"
-                    loading={opening === row}
-                    disabled={!!opening && opening !== row}
-                    onClick={() => void open(row)}
+                    size="small"
+                    disabled={
+                      row.deleted ||
+                      !!opening ||
+                      path.length >= 8 ||
+                      (original.id === row.id && original.objectKey === row.objectKey) ||
+                      path.some((step) => step.id === row.id && step.objectKey === row.objectKey)
+                    }
+                    onClick={() => setPath([...path, row])}
                   >
-                    {value}
+                    联查
                   </Button>
                 ),
-            },
-            { title: '转换规则', dataIndex: 'ruleName', ellipsis: true },
-            {
-              title: '版本',
-              dataIndex: 'publishedVersion',
-              ellipsis: true,
-              width: 70,
-              render: (value: number) => 'V' + value,
-            },
-            { title: '下推时间', dataIndex: 'createdAt', width: 176, ellipsis: true },
-          ]}
-        />
+              },
+            ]}
+          />
+        </>
       )}
     </AppModal>
   );

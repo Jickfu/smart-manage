@@ -14,7 +14,10 @@ public record BillDocument(BillPage.Item header, Data head, Map<String, List<Row
         entries = immutableLists(entries);
     }
 
-    public record Row(long id, Data data) {
+    public record Row(long id, Data data, Long parentRowId) {
+        public Row(long id, Data data) {
+            this(id, data, null);
+        }
     }
 
     /** 已授权的引用按提供方回显。历史引用失效时仅保留原 ID，编码与名称为空。 */

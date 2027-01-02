@@ -19,6 +19,9 @@ public final class WorkspacePermission {
     public static final String REPORT = "sys:development:app-workspace:report";
     public static final String SAVE_REPORT = "sys:development:app-workspace:saveReport";
     public static final String PUBLISH_REPORT = "sys:development:app-workspace:publishReport";
+    public static final String PRINT_TEMPLATES = "sys:development:app-workspace:printTemplates";
+    public static final String SAVE_PRINT_TEMPLATE = "sys:development:app-workspace:savePrintTemplate";
+    public static final String PUBLISH_PRINT_TEMPLATE = "sys:development:app-workspace:publishPrintTemplate";
     public static final String HOME_LAYOUT = "sys:development:app-workspace:homeLayout";
     public static final String SAVE_HOME_LAYOUT = "sys:development:app-workspace:saveHomeLayout";
     public static final String PUBLISH_HOME_LAYOUT = "sys:development:app-workspace:publishHomeLayout";

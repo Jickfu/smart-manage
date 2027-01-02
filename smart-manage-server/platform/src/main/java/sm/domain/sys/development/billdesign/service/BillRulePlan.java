@@ -52,11 +52,19 @@ final class BillRulePlan {
         }
 
         Object read(Frame frame) {
-            return (head() ? frame.command().values() : frame.values()).get(field.key());
+            if (head()) {
+                return frame.command().values().get(field.key());
+            }
+            if (section.id().equals(frame.section().parentEntryId())) {
+                // 父字段只沿已验证的行键读取，父子行排序、业务键同名均不影响结果。
+                return frame.command().entries().get(section.key()).stream().filter(parent -> BillEntryLinks.belongs(frame.row(), parent))
+                        .findFirst().orElseThrow().values().get(field.key());
+            }
+            return frame.values().get(field.key());
         }
     }
 
-    private record Frame(BillSaveForm command, Map<String, Object> values, Long rowId, String location) {
+    private record Frame(BillSaveForm command, Section section, BillSaveForm.Row row, Map<String, Object> values, Long rowId, String location) {
     }
 
     private record Step(Column target, String name, Function<Frame, Object> calculate) {
@@ -165,7 +173,7 @@ final class BillRulePlan {
 
     private Column source(Column target, String id) {
         var source = column(id);
-        check(source.head() || source.section() == target.section(), "分录之间不能直接取值，单头读取分录须指定汇总方式");
+        check(source.head() || source.section() == target.section() || source.section().id().equals(target.section().parentEntryId()), "只能直接读取单头、父行或当前行字段，读取下级分录须指定汇总方式");
         return source;
     }
 
@@ -303,7 +311,7 @@ final class BillRulePlan {
             var source = source(target, value.fieldId());
             return frame -> read(frame, source, value.property(), type);
         }
-        check(target.head() && !operand.head(), "仅单头可以汇总明细");
+        check(!operand.head() && (target.head() || target.section().id().equals(operand.section().parentEntryId())), "单头可汇总明细，父行仅可汇总所属子行");
         return switch (value.kind()) {
             case "COUNT" -> frame -> Integer.toString(rows(frame, operand).size());
             case "FIRST" -> frame -> rows(frame, operand).isEmpty() ? null : rows(frame, operand).getFirst().values().get(operand.field().key());
@@ -315,7 +323,7 @@ final class BillRulePlan {
         };
     }
 
-    private static boolean validLiteral(String type, Object value) {
+    static boolean validLiteral(String type, Object value) {
         if ("BOOLEAN".equals(type)) {
             return value instanceof Boolean;
         }
@@ -337,7 +345,8 @@ final class BillRulePlan {
     }
 
     private static List<BillSaveForm.Row> rows(Frame frame, Column source) {
-        return frame.command().entries().get(source.section().key());
+        var rows = frame.command().entries().get(source.section().key());
+        return frame.row() == null ? rows : rows.stream().filter(child -> BillEntryLinks.belongs(child, frame.row())).toList();
     }
 
     private static String sum(Frame frame, Column source) {
@@ -346,13 +355,13 @@ final class BillRulePlan {
 
     private static void each(BillSaveForm command, Column target, Consumer<Frame> action) {
         if (target.head()) {
-            action.accept(new Frame(command, command.values(), command.id(), target.field().name()));
+            action.accept(new Frame(command, target.section(), null, command.values(), command.id(), target.field().name()));
             return;
         }
         var rows = command.entries().get(target.section().key());
         for (int index = 0; index < rows.size(); index++) {
             var row = rows.get(index);
-            action.accept(new Frame(command, row.values(), row.id(), target.section().name() + "第" + (index + 1) + "行 / " + target.field().name()));
+            action.accept(new Frame(command, target.section(), row, row.values(), row.id(), target.section().name() + "第" + (index + 1) + "行 / " + target.field().name()));
         }
     }
 

@@ -6,7 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import sm.domain.sys.development.formula.contract.FormulaDefinition;
 
-@Schema(description = "实体业务规则，条件引用当前行或单头的稳定字段标识")
+@Schema(description = "实体业务规则，条件引用当前行、父行或单头的稳定字段标识")
 public record BillRuleForm(
         @Schema(description = "规则稳定标识") String id,
         @Schema(description = "规则名称") String name,

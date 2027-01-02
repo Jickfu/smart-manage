@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 3,
+  "definition": {
+    "objectKey": "demo.procurement.material",
+    "name": "物料",
+    "entities": [
+      {
+        "id": "materialHead",
+        "key": "head",
+        "name": "基本资料",
+        "tableName": "t_demo_purchase_material",
+        "fields": [
+          {
+            "id": "materialName",
+            "key": "name",
+            "name": "物料名称",
+            "type": "TEXT",
+            "column": "name",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "spec",
+            "key": "specification",
+            "name": "规格型号",
+            "type": "TEXT",
+            "column": "specification",
+            "maxLength": 255
+          },
+          {
+            "id": "baseUnit",
+            "key": "unit",
+            "name": "基本单位",
+            "type": "TEXT",
+            "column": "unit",
+            "required": true,
+            "maxLength": 32
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basePanel",
+          "type": "FieldPanel",
+          "title": "基本资料",
+          "maxColumns": 4,
+          "children": [
+            {
+              "type": "Field",
+              "id": "edit_materialName",
+              "fieldId": "materialName"
+            },
+            {
+              "type": "Field",
+              "id": "edit_spec",
+              "fieldId": "spec"
+            },
+            {
+              "type": "Field",
+              "id": "edit_baseUnit",
+              "fieldId": "baseUnit"
+            }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "materialName",
+      "spec",
+      "baseUnit"
+    ],
+    "operations": [
+      "save",
+      "enable",
+      "disable"
+    ],
+    "plugins": [],
+    "masterData": {
+      "structure": "FLAT",
+      "scope": "ORGANIZATION",
+      "lookupFields": [
+        "spec",
+        "baseUnit"
+      ]
+    }
+  }
+}

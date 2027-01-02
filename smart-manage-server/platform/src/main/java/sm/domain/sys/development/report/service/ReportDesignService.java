@@ -5,6 +5,8 @@ import java.util.Comparator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.development.billconversion.contract.ConversionStatistics;
+import sm.domain.sys.development.billdesign.contract.BillProjection;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
 import sm.domain.sys.development.report.model.form.ReportForms;
 import sm.domain.sys.development.report.model.vo.HomeDesignVO;
@@ -21,11 +23,14 @@ public class ReportDesignService {
     private final ReportWriter writer;
     private final BillObjectCatalogService bills;
     private final ReportDesignTxService tx;
+    private final BillProjection projection;
+    private final ConversionStatistics conversions;
 
     public ReportCatalogVO reportCatalog(ReportForms.Application form) {
         String app = form.application();
         writer.appId(app, false);
-        var sources = bills.publishedBills(app).stream().map(ReportChecks::source).toList();
+        var sources = java.util.stream.Stream.concat(bills.publishedBills(app).stream(), bills.codeDefinitions(app).stream())
+                .filter(projection::supports).map(descriptor -> ReportChecks.source(descriptor, conversions.bindings(descriptor.objectKey()))).toList();
         var reports = store.applicationReports(app, false).values().stream().map(item -> {
             var model = item.definition();
             return new ReportCatalogVO.Report(model.reportKey(), model.name(), item.version(), model.fieldId() != null);

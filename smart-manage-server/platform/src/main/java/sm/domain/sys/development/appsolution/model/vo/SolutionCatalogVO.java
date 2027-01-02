@@ -9,5 +9,6 @@ public record SolutionCatalogVO(
         @Schema(description = "单据及业务基础资料") List<SolutionMemberVO> bills,
         @Schema(description = "规则资源") List<SolutionMemberVO> rules,
         @Schema(description = "审批单据可选的流程发布版本") List<SolutionFlowVO> flows,
-        @Schema(description = "报表及其来源单据") List<SolutionMemberVO> reports) {
+        @Schema(description = "报表及其来源单据") List<SolutionMemberVO> reports,
+        @Schema(description = "打印模板及其来源") List<SolutionMemberVO> prints) {
 }

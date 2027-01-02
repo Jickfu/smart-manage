@@ -3,6 +3,7 @@ import { Button, Flex, Input, Select, Tabs, Typography } from 'antd';
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import GroupSettings from './GroupSettings';
 import FilterSettings from './FilterSettings';
 import MappingSettings from './MappingSettings';
 import PluginSettings from './PluginSettings';
@@ -217,7 +218,7 @@ function Probes({ source, probes, onProbesChange, disabled, focus }: SettingsPro
 }
 
 function tabFor(focus: Issue) {
-  if (['writeback', 'plugin', 'probe'].includes(focus.scope)) return focus.scope;
+  if (['writeback', 'plugin', 'probe', 'grouping'].includes(focus.scope)) return focus.scope;
   if (focus.fieldId) return 'mapping';
   return focus.scope === 'head' ? 'condition' : 'relation';
 }
@@ -305,6 +306,7 @@ export default function RuleSettings(props: SettingsProps) {
               onChange={(condition) => onChange({ ...value, condition })}
             />,
           ),
+          pane('grouping', '分单与合并', <GroupSettings {...props} />),
           pane('writeback', '下推与反写', <WritebackSettings {...props} />),
           pane('plugin', '插件', <PluginSettings {...props} />),
           pane('probe', '临时试算项', <Probes {...props} />),

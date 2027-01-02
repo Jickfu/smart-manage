@@ -295,9 +295,16 @@ export function sample(definition: BillDefinition, today: string): BillRecord {
     version: 0,
     ...exampleRow(definition.entities[0]!, today),
     entries: Object.fromEntries(
-      definition.entities
-        .slice(1)
-        .map((entity) => [entity.key, [{ id: entity.id, ...exampleRow(entity, today) }]]),
+      definition.entities.slice(1).map((entity) => [
+        entity.key,
+        [
+          {
+            id: entity.id,
+            ...(entity.parentEntryId ? { parentRowId: entity.parentEntryId } : {}),
+            ...exampleRow(entity, today),
+          },
+        ],
+      ]),
     ),
   };
 }

@@ -34,6 +34,8 @@ import static sm.domain.sys.development.report.service.ReportChecks.parts;
 class ReportWriter {
     private final JdbcTemplate jdbc;
     private final ReportStore store;
+    private final ReportLines lines;
+    private final sm.domain.sys.development.billdesign.contract.BillProjection projection;
     private final BillObjectGateway bills;
     private final JsonMapper json;
     private final CurrentUserContext user;
@@ -83,6 +85,10 @@ class ReportWriter {
     ReportDefinition resolve(ReportDefinition model, int sourceVersion, ReportStore.State state) {
         var source = bills.lockDefinition(model.objectKey(), sourceVersion);
         var definition = ReportChecks.bind(model, source);
+        if (definition.lines() != null) {
+            check(projection.supports(source), "单据提供方未开放批量投影");
+            lines.binding(definition);
+        }
         catalog(definition, state, null, true);
         return definition;
     }

@@ -23,6 +23,25 @@ function loadSample(name: string) {
   return definition;
 }
 
+it('采购资料、订单与入库定义可导入，计划按物料行核对数量，降级格式拒绝丢失关系', () => {
+  for (const name of ['supplier', 'material', 'purchase_receipt', 'purchase_order']) {
+    const model = loadSample('procurement/' + name);
+    expect(decodePackage(encodePackage(model))).toEqual(model);
+    expect(checkReferences(model)).toBeUndefined();
+    expect(businessPlan(model).error).toBeUndefined();
+  }
+  const order = loadSample('procurement/purchase_order');
+  expect(order.entities[2]).toMatchObject({
+    parentEntryId: 'purchaseItems',
+    parentQuantityFieldId: 'item_quantity',
+    quantityFieldId: 'schedule_quantity',
+  });
+  expect(JSON.parse(encodePackage(order)).schemaVersion).toBe(11);
+  delete order.commands;
+  expect(JSON.parse(encodePackage(order)).schemaVersion).toBe(10);
+  expect(decodePackage(JSON.stringify({ schemaVersion: 8, definition: order }))).toBeUndefined();
+});
+
 it('原差旅组合版映射可直接编辑，跨实体带入复用现有接收字段并检查合计依赖', () => {
   const model = loadSample('office/master-data/travel');
   const project = model.entities[0]!.fields.find((item) => item.key === 'project')!;

@@ -244,7 +244,7 @@ class BillBackfill {
         for (var section : next.entities().subList(1, next.entities().size())) {
             var rows = new ArrayList<BillSaveForm.Row>();
             for (var original : before.entries().getOrDefault(section.key(), List.of())) {
-                rows.add(new BillSaveForm.Row(original.id(), project(section, original.values(), original.id(), targets, writes, frozen, sample ? before.number() : null)));
+                rows.add(new BillSaveForm.Row(original.id(), project(section, original.values(), original.id(), targets, writes, frozen, sample ? before.number() : null), null, null, original.parentRowId(), null));
             }
             entries.put(section.key(), rows);
         }

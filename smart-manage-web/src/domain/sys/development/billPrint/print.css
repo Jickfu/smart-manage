@@ -1,0 +1,111 @@
+.sm-print-pdf {
+  width: 100%;
+  height: 65vh;
+  border: 0;
+}
+.sm-print-logo {
+  width: 92px;
+  height: 30px;
+  object-fit: contain;
+  object-position: right center;
+}
+.sm-print-child {
+  margin-inline-start: 16px;
+}
+.sm-print-canvas section[data-paper='A5'] {
+  --paper-width: 420px;
+  --paper-height: 595px;
+}
+.sm-print-canvas section[data-horizontal='true'] {
+  width: var(--paper-height);
+  min-height: var(--paper-width);
+}
+.sm-print-layout {
+  display: grid;
+  grid-template-columns: 244px minmax(440px, 1fr) 250px;
+  gap: 12px;
+  min-width: 980px;
+  height: min(68vh, 830px);
+}
+.sm-print-layout fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.sm-print-layout legend {
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.sm-print-layout fieldset > label:not([class]) {
+  display: grid;
+  gap: 4px;
+}
+.sm-print-canvas {
+  background: var(--sm-color-layout);
+  overflow: auto;
+  padding: 10px;
+}
+.sm-print-canvas section {
+  --paper-width: 595px;
+  --paper-height: 842px;
+  width: var(--paper-width);
+  min-height: var(--paper-height);
+  zoom: calc(attr(data-zoom type(<number>), 100) / 100);
+  padding: attr(data-margin mm, 12mm);
+  font-size: attr(data-size pt, 10pt);
+  position: relative;
+  margin: 12px auto;
+  background: white;
+  color: #242d37;
+  box-shadow: 0 1px 5px #26384b22;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.sm-print-canvas section strong {
+  font-size: 1.3em;
+}
+.sm-print-canvas section table {
+  width: 100%;
+  min-height: attr(data-row-height px, 24px);
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.sm-print-canvas section th,
+.sm-print-canvas section td {
+  word-break: break-all;
+  border: 1px solid #bcc6d0;
+  padding: 4px;
+  text-align: left;
+}
+.sm-print-canvas section th button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
+}
+.sm-print-canvas section th[data-selected='true'] {
+  outline: 2px solid var(--ant-color-primary);
+}
+.sm-print-canvas section th {
+  width: calc(attr(data-width type(<number>), 0) * 1%);
+  background: #edf3f8;
+}
+.sm-print-canvas section footer {
+  margin-top: auto;
+}
+.sm-print-canvas section i {
+  position: absolute;
+  top: 50%;
+  left: 10%;
+  color: #647b9128;
+  font-size: 2em;
+  pointer-events: none;
+}

@@ -12,7 +12,7 @@ export default function ReportChart({
 }) {
   const { token } = theme.useToken();
   const valued = !!definition.fieldId;
-  const metric = valued ? totalLabel(definition) : '单据数';
+  const metric = valued ? totalLabel(definition) : definition.lines ? '明细行数' : '单据数';
   const labels = groups.map(({ key }) => reportGroupName(definition, key));
   if (!groups.length || (valued && groups.every((item) => item.total == null)))
     return <Empty description="暂无可统计数据" />;

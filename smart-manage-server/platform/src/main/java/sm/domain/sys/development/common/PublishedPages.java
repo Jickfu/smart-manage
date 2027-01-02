@@ -38,7 +38,7 @@ public final class PublishedPages {
     }
 
     public static long registerReport(JdbcTemplate jdbc, String key, String name, long appId, Long previous, String oldName, long actor) {
-        return register(jdbc, key, name, appId, previous, oldName, actor, new Page("query", "BarChartOutlined", Map.of("query", "查询")));
+        return register(jdbc, key, name, appId, previous, oldName, actor, new Page("query", "BarChartOutlined", Map.of("query", "查询", "export", "导出", "print", "打印")));
     }
 
     public static long registerBill(JdbcTemplate jdbc, String key, String name, long appId, Long previous, String oldName, long actor, Map<String, String> actions) {

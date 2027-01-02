@@ -95,7 +95,8 @@ record ConversionBindings(BillDescriptor source, BillDescriptor target, FormulaC
             return;
         }
         if ("FIELD".equals(value.kind())) {
-            check(value.scope() == null || "head".equals(value.scope()) || value.scope().equals(scope), "仅可读取单头和当前关联的源分录");
+            check(value.scope() == null || "head".equals(value.scope()) || value.scope().equals(scope) ||
+                    source.entries().stream().anyMatch(item -> item.id().equals(scope) && value.scope().equals(item.parentEntryId())), "仅可读取单头和当前关联的源分录及其父行");
         } else if ("CONDITION".equals(value.kind())) {
             for (var branch : value.branches()) {
                 checkFilter(branch.condition(), scope);

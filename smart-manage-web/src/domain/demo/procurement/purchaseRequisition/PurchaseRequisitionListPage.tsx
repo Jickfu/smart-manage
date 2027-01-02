@@ -89,6 +89,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   const conversion = useBillConversion({
     objectKey: purchaseRevision.objectKey,
     record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
+    records: selectedRecords.every((row) => row.orgId === orgId) ? [...selectedRecords] : undefined,
     active: props.active,
     canRead: canList && canView && !getBlockingQueryError(listQuery.query),
     pushBlocked: listQuery.query.isFetching,

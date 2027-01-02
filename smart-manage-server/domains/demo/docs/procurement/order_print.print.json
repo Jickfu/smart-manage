@@ -1,0 +1,53 @@
+{
+  "version": 0,
+  "definition": {
+    "key": "demo.procurement.order_print",
+    "name": "采购订单及交货计划",
+    "sourceKey": "demo.procurement.purchase_order",
+    "sourceVersion": 1,
+    "purpose": "BILL",
+    "enabled": true,
+    "preferred": true,
+    "paper": "A4",
+    "landscape": false,
+    "margin": 12,
+    "fontSize": 10,
+    "rowHeight": 24,
+    "title": "采购订单及交货计划",
+    "barcodeField": "$number",
+    "qrField": "head_supplier",
+    "footer": "采购员签字                 供应商确认",
+    "watermark": "",
+    "repeatHeader": true,
+    "pagePerBill": true,
+    "pagePerGroup": false,
+    "hideEmpty": true,
+    "subtotal": true,
+    "head": [
+      "head_supplier",
+      "head_currency",
+      "head_total"
+    ],
+    "widths": {
+      "item_materialName": 3,
+      "item_quantity": 2,
+      "item_requiredDate": 2,
+      "item_price": 2,
+      "item_amount": 2
+    },
+    "entryId": "purchaseItems",
+    "columns": [
+      "item_materialName",
+      "item_quantity",
+      "item_unit",
+      "item_requiredDate",
+      "item_price",
+      "item_amount"
+    ],
+    "childId": "deliverySchedules",
+    "children": [
+      "schedule_deliveryDate",
+      "schedule_quantity"
+    ]
+  }
+}

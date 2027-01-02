@@ -51,7 +51,13 @@ export interface BillObjectField {
 
 export interface BillObjectDetail extends BillObject {
   fields: BillObjectField[];
-  entries: { id: string; key: string; name: string; fields: BillObjectField[] }[];
+  entries: {
+    id: string;
+    key: string;
+    name: string;
+    parentEntryId?: string | null;
+    fields: BillObjectField[];
+  }[];
 }
 
 export const sourceLabels = { CODE: '代码定义', METADATA: '设计器' };

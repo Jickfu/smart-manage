@@ -71,6 +71,15 @@ class ReportStore {
         return jdbc.query(REPORTS + " WHERE report.report_key=?", this::state, key).stream().findFirst().orElse(null);
     }
 
+    List<ReportDefinition> dependingOn(Set<String> rules) {
+        return rules.isEmpty() ? List.of() : jdbc.query("""
+            SELECT release.definition FROM t_sys_report report
+            JOIN t_sys_report_version release ON release.report_id=report.id AND release.published_version=report.published_version
+            WHERE release.definition::jsonb#>>'{lines,ruleNumber}'=ANY(?)
+            ORDER BY report.report_key
+            """, (row, index) -> json.readValue(row.getString(1), ReportDefinition.class), (Object) rules.toArray(String[]::new));
+    }
+
     List<Published<ReportDefinition>> published() {
         return jdbc.query(REPORTS + " WHERE report.published_version>0 ORDER BY report.report_key", this::state).stream().map(State::publication).toList();
     }
@@ -110,11 +119,14 @@ class ReportStore {
               FROM (
                 SELECT report.id,report.published_version
                   FROM t_sys_report report
-                  JOIN t_sys_feature feature ON feature.id=report.feature_id AND feature.feature_key=replace(report.report_key,'.','/')
-                  JOIN t_sys_app app ON app.id=feature.app_id AND app.enabled
-                  JOIN t_sys_domain domain ON domain.id=app.domain_id AND domain.enabled
-                 WHERE domain.number=:domain AND app.number=:app AND report.report_key IN (:keys)
-                 ORDER BY report.report_key FOR SHARE OF report
+                 WHERE report.report_key IN (:keys) AND EXISTS (
+                    SELECT 1 FROM t_sys_feature feature
+                      JOIN t_sys_app app ON app.id=feature.app_id AND app.enabled
+                      JOIN t_sys_domain domain ON domain.id=app.domain_id AND domain.enabled
+                     WHERE feature.id=report.feature_id AND feature.feature_key=replace(report.report_key,'.','/')
+                       AND domain.number=:domain AND app.number=:app
+                 )
+                 ORDER BY report.report_key FOR SHARE
               ) selected JOIN t_sys_report_version release
                 ON release.report_id=selected.id AND release.published_version=selected.published_version
             """).param("domain", parts[0]).param("app", parts[1]).param("keys", keys)

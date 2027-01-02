@@ -8,7 +8,6 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
 import cn.dev33.satoken.stp.StpUtil;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,11 +15,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
-import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
-import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
@@ -36,6 +32,10 @@ import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
+import sm.domain.sys.development.billconversion.model.form.PushAllocationForm;
+import sm.domain.sys.development.billconversion.model.form.PushAllocationForm.Share;
+import sm.domain.sys.development.billconversion.model.form.PushBatchForm;
+import sm.domain.sys.development.billconversion.model.form.PushBatchForm.Part;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm.Quantity;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
@@ -45,10 +45,11 @@ import sm.domain.sys.development.billconversion.service.BillPushService;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
+import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.domain.sys.development.billexchange.service.BillExchangeService;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
-import sm.test.BillConversionFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -56,7 +57,7 @@ import static org.mockito.Mockito.mockStatic;
 
 /** 同一组字段和同值分录走四条实际下推链。测试中的代码对象使用正式采购申请提供方。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
-class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
+class PurchaseRequisitionConversionPostgresTests extends PurchaseConversionFixture {
     private static final String CODE = PurchaseRequisitionResourceRegistration.RESOURCE_TYPE;
     private static final String MODEL = """
             {"definition":{"objectKey":"demo.procurement.%1$s","name":"%2$s","operations":["save","delete"],"plugins":[],"listFields":["head_subject"],
@@ -83,22 +84,6 @@ class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
               {"target":{"scope":"purchaseItems","fieldId":"item_unit"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"purchaseItems","fieldId":"item_unit"}},
               {"target":{"scope":"purchaseItems","fieldId":"item_quantity"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"purchaseItems","fieldId":"item_quantity"}}]}}
             """;
-
-    @BeforeAll
-    static void migrate() {
-        PurchaseRequisitionWritePostgresTests.migratePurchaseDomain();
-    }
-
-    @Override
-    protected void registerProviders() {
-        session.getConfiguration().addMapper(PurchaseRequisitionMapper.class);
-        session.getConfiguration().addMapper(PurchaseRequisitionEntryMapper.class);
-        context.registerBean(PurchaseRequisitionMapper.class, () -> session.getMapper(PurchaseRequisitionMapper.class));
-        context.registerBean(PurchaseRequisitionEntryMapper.class, () -> session.getMapper(PurchaseRequisitionEntryMapper.class));
-        context.registerBean(PurchaseRequisitionDataScope.class, () -> new PurchaseRequisitionDataScope((resource, action) -> dataScope(1L, 1L, resource, action)));
-        context.register(LocalValidatorFactoryBean.class, PurchaseRequisitionNumberReferenceProvider.class, PurchaseRequisitionWriter.class, PurchaseRequisitionTxService.class,
-                PurchaseRequisitionResourceRegistration.class, PurchaseRequisitionBillProvider.class);
-    }
 
     @Test
     void copyKeepsPurchaseProviderExternalAndAllocatesAnIndependentPartialRule() {
@@ -400,5 +385,85 @@ class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
         change.setRemovedEntryIds(List.of(rows.getLast().id()));
         var service = context.getBean(PurchaseRequisitionTxService.class);
         assertThat(assertThrows(BizException.class, () -> service.save(change)).getMsg()).contains("不能移除对应的源行");
+    }
+
+    @Test
+    void splitsMergesReallocatesAppendsAndReleasesOnlyTheDeletedGroup() {
+        try (var login = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+                nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+                var gateway = context.getBean(BillObjectGateway.class);
+                var push = context.getBean(BillPushService.class);
+                publishDesign(MODEL.formatted("purchasegroup", "采购分组"), false);
+                String target = "demo.procurement.purchasegroup";
+                String config = """
+                    "grouping":{"headFields":["head_subject"],"lineFields":["item_materialName","item_unit"],
+                      "parameters":["head_subject"],"reductions":{},"append":true},
+                    """;
+                var rule = partialRule(CODE, target).replace("\"mappings\":[", config + "\"mappings\":[")
+                        .replace("{\"target\":{\"scope\":\"head\",\"fieldId\":\"head_subject\"},\"onNull\":\"ERROR\",\"value\":{\"kind\":\"FIELD\",\"scope\":\"head\",\"fieldId\":\"head_subject\"}},", "");
+                long published = publishConversion(rule, null).id();
+                var date = LocalDate.of(2030, 4, 2);
+                var line = Map.<String, Object>of("materialName", "螺丝", "unit", "件", "quantity", "10");
+                var draft = new BillDraft(1L, date, Map.of("subject", "批次"), Map.of("items", List.of(line)));
+                var first = gateway.read(CODE, 1, gateway.createDraft(CODE, 1, draft));
+                var second = gateway.read(CODE, 1, gateway.createDraft(CODE, 1, draft));
+                long source = first.header().id();
+                var options = new PushOptionsForm(CODE, source, 1L, first.header().version(), date);
+                var firstRow = first.entries().get("items").getFirst().id();
+                var secondRow = second.entries().get("items").getFirst().id();
+                var alpha = Map.of("head_subject", "一厂");
+                var beta = Map.of("head_subject", "二厂");
+                var parts = List.of(new Part(source, first.header().version(), firstRow, "4", alpha, null),
+                        new Part(second.header().id(), second.header().version(), secondRow, "3", alpha, null),
+                        new Part(source, first.header().version(), firstRow, "2", beta, null));
+                String request = UUID.randomUUID().toString();
+                var preview = push.batch(new PushBatchForm(CODE, 1, published, 1, date, request, null, null, parts, null));
+                assertThat(preview.groups()).hasSize(2);
+                assertThat(preview.groups().getFirst().allocations()).containsExactly(List.of(1, 2));
+                var command = new PushBatchForm(CODE, 1, published, 1, date, request, null, null, parts, preview.confirmation());
+                nested.executeWithoutResult(inner -> {
+                    push.batch(command);
+                    inner.setRollbackOnly();
+                });
+                assertThat(push.relations(new PushRelationsForm(CODE, source, 1L))).isEmpty();
+                var changedIdentity = new PushBatchForm(CODE, 1, published, 1, date, UUID.randomUUID().toString(), null, null, parts, preview.confirmation());
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.batch(changedIdentity)));
+                var receipts = push.batch(command).receipts();
+                assertThat(receipts).hasSize(2);
+                assertThat(push.batch(command).receipts()).allMatch(item -> item.replayed());
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.batch(new PushBatchForm(CODE, 1, published, 1, date, request, null, null, parts.reversed(), preview.confirmation()))));
+                var id = receipts.getFirst().id();
+                var merged = gateway.read(target, 1, id);
+                var row = merged.entries().get("items").getFirst();
+                assertThat(new BigDecimal(row.data().values().get("quantity").toString())).isEqualByComparingTo("7");
+                var links = push.relations(new PushRelationsForm(target, id, 1L));
+                assertThat(links).hasSize(2);
+                var shares = links.stream().map(link -> new Share(link.relationId(), link.id() == source ? "5" : "2")).toList();
+                var invalid = links.stream().map(link -> new Share(link.relationId(), "10")).toList();
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.reallocate(new PushAllocationForm(target, id, 1L, merged.header().version(), row.id(), invalid))));
+                push.reallocate(new PushAllocationForm(target, id, 1L, merged.header().version(), row.id(), shares));
+                assertThat(push.options(options).getFirst().quantityEntries().getFirst().rows().getFirst().remaining()).isEqualTo("3");
+                var updated = gateway.read(target, 1, id);
+                var extra = List.of(new Part(source, first.header().version(), firstRow, "3", alpha, row.id()));
+                String append = UUID.randomUUID().toString();
+                var confirm = push.batch(new PushBatchForm(CODE, 1, published, 1, date, append, id, updated.header().version(), extra, null));
+                var previewRow = confirm.groups().getFirst().preview().entries().get("items").getFirst();
+                assertThat(new BigDecimal(previewRow.values().get("quantity").toString())).isEqualByComparingTo("10");
+                push.batch(new PushBatchForm(CODE, 1, published, 1, date, append, id, updated.header().version(), extra, confirm.confirmation()));
+                var after = gateway.read(target, 1, id);
+                assertThat(new BigDecimal(after.entries().get("items").getFirst().data().values().get("quantity").toString())).isEqualByComparingTo("10");
+                context.getBean(BillRuntimeService.class).delete(new BillCommandForm(target, 1, id, after.header().version()));
+                assertThat(push.options(options).getFirst().quantityEntries().getFirst().rows().getFirst().remaining()).isEqualTo("8");
+                var replay = push.batch(command);
+                assertThat(replay.unavailableCount()).isEqualTo(1);
+                assertThat(replay.receipts()).singleElement().satisfies(visible -> {
+                    assertThat(visible.replayed()).isTrue();
+                    assertThat(visible.id()).isEqualTo(receipts.getLast().id());
+                });
+            });
+        }
     }
 }

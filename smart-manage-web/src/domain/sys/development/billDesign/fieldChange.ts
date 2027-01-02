@@ -1,3 +1,4 @@
+import { serviceFields } from './commands';
 import { checkCommands } from './commands';
 import { businessPlan, ruleInputs } from '../billRuntime/businessRules';
 import { selectionSources } from '../billRuntime/referenceTerms';
@@ -224,7 +225,7 @@ function checkPlugins(
     definition.commands?.some(
       (command) =>
         command.enabledWhen?.fieldId === field.id ||
-        Object.values(command.bindings ?? {}).includes(field.id),
+        [...Object.values(command.bindings ?? {}), ...serviceFields(command)].includes(field.id),
     )
   ) {
     const warning = checkCommands(definition, catalog);

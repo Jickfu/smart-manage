@@ -18,6 +18,7 @@ import { appWorkspaceApi } from './api';
 import type { WorkspaceApplication } from './types';
 import type { WorkspaceAccess } from './useWorkspaceAccess';
 import { useEnterApplication } from './useEnterApplication';
+import PrintTemplates from '../billPrint/PrintTemplates';
 
 interface Props {
   current?: WorkspaceApplication;
@@ -94,6 +95,7 @@ function Settings({
 export default function WorkspaceApplicationActions(props: Props) {
   const { access, current, disabled } = props;
   const [mode, setMode] = useState<EditMode>();
+  const [print, setPrint] = useState(false);
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
   const enter = useEnterApplication();
@@ -148,6 +150,14 @@ export default function WorkspaceApplicationActions(props: Props) {
       onClick: () => access.navigation.install(current && current.domain + '.' + current.app),
     });
   }
+  if (current && access.reports.print && access.reports.catalog) {
+    actions.push({
+      key: 'printTemplates',
+      label: '打印模板',
+      disabled,
+      onClick: () => setPrint(true),
+    });
+  }
   if (current && access.reports.home) {
     actions.push({
       key: 'home',
@@ -180,6 +190,13 @@ export default function WorkspaceApplicationActions(props: Props) {
   return (
     <>
       <PermissionActions actions={actions} />
+      {print && current && (
+        <PrintTemplates
+          application={current.domain + '.' + current.app}
+          access={access.reports}
+          onClose={() => setPrint(false)}
+        />
+      )}
       {mode && <Settings {...props} mode={mode} close={() => setMode(undefined)} />}
     </>
   );

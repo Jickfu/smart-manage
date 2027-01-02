@@ -12,7 +12,9 @@ import { billPushApi } from './api';
 import { billPushKeys } from './queryKeys';
 import { selectedQuantities, type Quantities } from './pushQuantity';
 import QuantitySelection from './QuantitySelection';
-import type { BillIdentity, DrawRule, PushOption } from './types';
+import BatchDialog from './BatchDialog';
+import type { BillRecord } from '../../billRuntime/types';
+import type { AllocationSource, BillIdentity, DrawRule, PushOption } from './types';
 import { useBillPush } from './useBillPush';
 
 interface Props {
@@ -24,6 +26,8 @@ interface Props {
   onPushed?: () => void;
   draw?: DrawRule;
   onBack?: () => void;
+  records?: AllocationSource[];
+  appendTo?: BillRecord;
 }
 
 function optionKey(option: Pick<PushOption, 'ruleId' | 'publishedVersion'>) {
@@ -39,11 +43,14 @@ export default function PushDialog({
   onPushed,
   draw,
   onBack,
+  records,
+  appendTo,
 }: Props) {
   const { pending, running, execute, discard } = useBillPush(bill, userId, () => {
     onClose();
     onPushed?.();
   });
+  const [batch, setBatch] = useState<PushOption>();
   const retry = pending?.command;
   const [date, setDate] = useState(beijingNow);
   const [choice, setChoice] = useState<string>();
@@ -60,7 +67,9 @@ export default function PushDialog({
   // 选单按不可变的规则版本核对。切换业务日期后不能自动改用其他规则或目标。
   const options = (query.data ?? []).filter(
     (option) =>
-      !draw || (option.targetKey === draw.targetKey && optionKey(option) === optionKey(draw)),
+      (!records || records.length < 2 || option.distribution) &&
+      (!appendTo || option.distribution?.append) &&
+      (!draw || (option.targetKey === draw.targetKey && optionKey(option) === optionKey(draw))),
   );
   const selected =
     options.length === 1 ? options[0] : options.find((option) => optionKey(option) === choice);
@@ -71,8 +80,21 @@ export default function PushDialog({
   const quantities: Quantities =
     selection && selection.option === selected ? selection.value : new Map();
   const entries = selected?.quantityEntries ?? [];
-  const counted = entries.length > 0;
-  const { rows, error: quantityError } = selectedQuantities(entries, quantities);
+  const counted = !selected?.distribution && entries.length > 0;
+  if (batch && !pending)
+    return (
+      <BatchDialog
+        userId={userId}
+        source={source}
+        records={records ?? [{ id: bill.id, version, number }]}
+        option={batch}
+        onBack={() => setBatch(undefined)}
+        onClose={onClose}
+        onPushed={onPushed}
+        appendTo={appendTo}
+      />
+    );
+  const { rows, error: quantityError } = selectedQuantities(counted ? entries : [], quantities);
   const canPush = ready && !!selected && (!counted || (!quantityError && rows.length > 0));
   if (pending && draw && optionKey(pending) !== optionKey(draw)) {
     return (
@@ -103,6 +125,10 @@ export default function PushDialog({
   }
   const push = () => {
     if (!canPush || !selected || pending) return;
+    if (selected.distribution) {
+      setBatch(selected);
+      return;
+    }
     const { ruleId, publishedVersion, name, targetName, allowRepeat, hasWriteback } = selected;
     void execute(
       {
@@ -169,7 +195,7 @@ export default function PushDialog({
           )}
           {!pending && (
             <Button type="primary" loading={running} disabled={!canPush} onClick={push}>
-              {draw ? '生成草稿' : '下推'}
+              {selected?.distribution ? '下一步' : draw ? '生成草稿' : '下推'}
             </Button>
           )}
         </>

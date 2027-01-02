@@ -115,7 +115,26 @@ class PushQuantityLedger {
     }
 
     /** 只读一次当前已落库的目标单。按真实行 ID 核对，不依赖页面顺序或未经业务校验的请求值。 */
+    Map<Long, BigDecimal> shared(List<BillPushEntity> incoming) {
+        if (incoming.size() < 2) {
+            return Map.of();
+        }
+        var groups = mapper.rows(incoming.stream().map(BillPushEntity::getId).toArray(Long[]::new)).stream()
+                .filter(row -> !row.deleted() && row.quantity() != null).collect(Collectors.groupingBy(Row::targetRowId));
+        var result = new HashMap<Long, BigDecimal>();
+        groups.forEach((id, rows) -> {
+            if (rows.size() > 1) {
+                result.put(id, rows.stream().map(Row::quantity).reduce(BigDecimal.ZERO, BigDecimal::add));
+            }
+        });
+        return result;
+    }
+
     void adjust(BillPushEntity relation, List<Row> links, Set<Long> retained) {
+        adjust(relation, links, retained, Map.of());
+    }
+
+    void adjust(BillPushEntity relation, List<Row> links, Set<Long> retained, Map<Long, BigDecimal> shared) {
         var measured = links.stream().filter(row -> !row.deleted() && row.quantity() != null).toList();
         if (measured.isEmpty()) {
             return;
@@ -126,7 +145,10 @@ class PushQuantityLedger {
             var target = read(relation.getTargetKey(), relation.getTargetId(), false);
             for (var row : rows) {
                 var quantity = target.quantity(row.targetEntry(), row.targetQuantityField(), row.targetRowId());
-                if (quantity.compareTo(row.quantity()) != 0) {
+                // 合并行不能把整行数量分别写给每一张来源。调整需先逐笔分配，再由保存统一校验。
+                if (shared.containsKey(row.targetRowId())) {
+                    check(quantity.compareTo(shared.get(row.targetRowId())) == 0, "合并行请在上下游中分配数量后再保存");
+                } else if (quantity.compareTo(row.quantity()) != 0) {
                     changes.add(new QuantityChange(row.targetEntry(), row.targetRowId(), quantity));
                 }
             }
@@ -174,5 +196,22 @@ class PushQuantityLedger {
         return definition.entries().stream().filter(entry -> entry.id().equals(entryId)).flatMap(entry -> entry.fields().stream())
                 .filter(field -> field.id().equals(fieldId) && Set.of("DECIMAL", "INTEGER").contains(field.type())).findFirst()
                 .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "有效下推关联使用的数量字段不存在或类型不符"));
+    }
+
+    void redistribute(long orgId, BillPushMapper.Allocation line, BigDecimal value) {
+        var source = read(line.sourceKey(), line.sourceId(), true);
+        lock(orgId, line.sourceKey(), line.sourceId(), line.ruleId());
+        requireReadable(line.pushId(), line.sourceKey(), line.targetKey());
+        var sourceField = quantityField(source.definition(), line.sourceEntry(), line.sourceQuantityField());
+        ConversionType.of(sourceField).validate(value.toPlainString());
+        var change = new QuantityChange(line.targetEntry(), line.targetRowId(), value);
+        check(mapper.changeQuantities(line.pushId(), List.of(change)) == 1, "分配行已变化，请重新打开单据");
+    }
+
+    void verifyRedistribution(long orgId, List<BillPushMapper.Allocation> lines) {
+        record Source(String key, long id, long ruleId) {
+        }
+        // 所有分配更新完成再核对。允许同一源行的不同分配互相调剂。
+        lines.stream().map(line -> new Source(line.sourceKey(), line.sourceId(), line.ruleId())).distinct().forEach(source -> verifyLimits(read(source.key(), source.id(), false), mapper.usages(orgId, source.key(), source.id(), source.ruleId())));
     }
 }

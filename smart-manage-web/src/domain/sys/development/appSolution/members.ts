@@ -43,9 +43,14 @@ export function applicationResources(catalog: Catalog, application: string): Res
     ...catalog.reports
       .filter(
         (item) =>
-          billApplication(item.key) === application && !!item.source && keys.has(item.source),
+          billApplication(item.key) === application &&
+          !!item.source &&
+          (item.codeKey === item.source || keys.has(item.source)),
       )
       .map((item) => ({ ...item, kind: 'REPORT' as const, identity: 'REPORT:' + item.key })),
+    ...(catalog.prints ?? [])
+      .filter((item) => billApplication(item.key) === application)
+      .map((item) => ({ ...item, kind: 'PRINT' as const, identity: 'PRINT:' + item.key })),
     ...catalog.flows
       .filter((item) => keys.has(item.source))
       .map((item) => ({
@@ -78,12 +83,13 @@ export function selectedResources(resources: Resource[], selected: Members): Res
     ...selected.bills.map((key) => restore('BILL', key)),
     ...selected.rules.map((key) => restore('RULE', key)),
     ...selected.reports.map((key) => restore('REPORT', key)),
+    ...(selected.prints ?? []).map((key) => restore('PRINT', key)),
     ...(selected.flows ?? []).map((item) => restore('FLOW', item.key, item.version)),
   ];
 }
 
 type Dependency = {
-  kind: 'BILL' | 'RULE';
+  kind: 'BILL' | 'RULE' | 'REPORT';
   key: string;
   scope: 'required' | 'reference' | 'code';
 };
@@ -92,7 +98,12 @@ type Dependency = {
 export function resourceDependencies(item: Resource) {
   const result: Dependency[] = [];
   for (const key of [item.source, item.target]) {
-    if (key) result.push({ kind: 'BILL', key, scope: key === item.codeKey ? 'code' : 'required' });
+    if (key)
+      result.push({
+        kind: item.printPurpose === 'REPORT' ? 'REPORT' : 'BILL',
+        key,
+        scope: key === item.codeKey ? 'code' : 'required',
+      });
   }
   for (const key of item.rules ?? []) result.push({ kind: 'RULE', key, scope: 'required' });
   for (const key of item.references ?? []) result.push({ kind: 'BILL', key, scope: 'reference' });
@@ -102,17 +113,22 @@ export function resourceDependencies(item: Resource) {
 export function memberSelection(rows: readonly Resource[], options: Resource[]): Members {
   const bills = new Set(rows.filter((item) => item.kind === 'BILL').map((item) => item.key));
   const rules = new Set(rows.filter((item) => item.kind === 'RULE').map((item) => item.key));
-  const reports = rows.filter((item) => item.kind === 'REPORT');
+  const reports = new Set(rows.filter((item) => item.kind === 'REPORT').map((item) => item.key));
+  const prints = rows.filter((item) => item.kind === 'PRINT');
   const flows = rows.filter((item) => item.kind === 'FLOW');
   function includeRequired(item: Resource) {
     for (const dependency of resourceDependencies(item)) {
       if (dependency.scope !== 'required') continue;
-      const keys = dependency.kind === 'RULE' ? rules : bills;
+      const keys =
+        dependency.kind === 'RULE' ? rules : dependency.kind === 'REPORT' ? reports : bills;
       keys.add(dependency.key);
     }
   }
   // 先收集每个指定流程版本的依赖，再补齐规则两端单据。缺失的规则保留编码，供确认时定位。
-  reports.forEach(includeRequired);
+  prints.forEach(includeRequired);
+  for (const report of options) {
+    if (report.kind === 'REPORT' && reports.has(report.key)) includeRequired(report);
+  }
   flows.forEach(includeRequired);
   for (const rule of options) {
     if (rule.kind === 'RULE' && rules.has(rule.key)) includeRequired(rule);
@@ -120,7 +136,8 @@ export function memberSelection(rows: readonly Resource[], options: Resource[]):
   return {
     bills: [...bills],
     rules: [...rules],
-    reports: reports.map((report) => report.key),
+    reports: [...reports],
+    ...(prints.length ? { prints: prints.map((item) => item.key) } : {}),
     flows: flows.map(({ key, version }) => ({ key, version })),
   };
 }
@@ -156,7 +173,11 @@ export function selectionError(rows: Resource[]) {
   // 外部重新发布规则后，两端可能已变更。仅在用户确认选择时补齐，不在刷新时改写草稿。
   const required = memberSelection(rows, rows);
   if (
-    required.bills.length + required.rules.length + required.reports.length + selected.size >
+    required.bills.length +
+      required.rules.length +
+      required.reports.length +
+      (required.prints?.length ?? 0) +
+      selected.size >
     rows.length
   )
     return '依赖的单据或转换规则未选全，请重新选择成员并确认';
@@ -164,6 +185,8 @@ export function selectionError(rows: Resource[]) {
 
 export function publicationVersions(rows: Resource[], directory = false) {
   // 包含报表、流程或目录时全体成员使用类型前缀。首页随目录摘要确认，无需单独指定版本。
-  const typed = directory || rows.some((item) => item.kind === 'FLOW' || item.kind === 'REPORT');
+  const typed =
+    directory ||
+    rows.some((item) => item.kind === 'FLOW' || item.kind === 'REPORT' || item.kind === 'PRINT');
   return Object.fromEntries(rows.map((item) => [typed ? memberKey(item) : item.key, item.version]));
 }

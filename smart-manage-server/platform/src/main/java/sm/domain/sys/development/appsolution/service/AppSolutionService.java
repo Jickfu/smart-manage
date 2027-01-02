@@ -27,6 +27,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.aop.log.BizLog;
 import sm.system.response.PageData;
@@ -49,6 +50,7 @@ public class AppSolutionService {
     private final SolutionArchive archive;
     private final SolutionWorkflows workflows;
     private final DirectoryPublication directories;
+    private final PrintDelivery prints;
 
     public PageData<SolutionVO> listPage(SolutionPageForm request) {
         var keyword = request.getKeyword() == null ? "" : request.getKeyword().strip();
@@ -65,7 +67,7 @@ public class AppSolutionService {
         check(entity != null, "方案不存在");
         Selection selection = json.readValue(entity.getMembers(), Selection.class);
         return new SolutionDetailVO(entity.getId(), entity.getVersion(), entity.getNumber(), entity.getName(), entity.getApplication(), entity.getLatest(),
-                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection), selection.reports(),
+                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection), selection.reports(), selection.prints(),
                 ledger.publishedVersions(entity.getLineage()));
     }
 
@@ -74,9 +76,12 @@ public class AppSolutionService {
                 null, null, item.changed(), item.objectKind(), item.references(), null)).toList();
         var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(),
                 item.sourceKey(), item.targetKey(), item.changed(), null, List.of(), item.codeKey())).toList();
+        var designs = objects.stream().map(SolutionMemberVO::key).collect(java.util.stream.Collectors.toSet());
         var statistics = reports.published().stream().map(item -> new SolutionMemberVO(item.definition().reportKey(), item.definition().name(), item.version(),
-                item.definition().objectKey(), null, item.changed(), null, List.of(), null)).toList();
-        return new SolutionCatalogVO(objects, conversions, workflows.options(objects), statistics);
+                item.definition().objectKey(), null, item.changed(), null, List.of(), !designs.contains(item.definition().objectKey()) && item.definition().lines() != null ? item.definition().objectKey() : null, item.definition().lines() != null && item.definition().lines().chain() ? List.of(item.definition().lines().ruleNumber()) : List.of(), null)).toList();
+        var templates = prints.published().stream().map(item -> new SolutionMemberVO(item.definition().key(), item.definition().name(), item.version(),
+                item.definition().sourceKey(), null, item.changed(), null, List.of(), null, List.of(), item.definition().purpose())).toList();
+        return new SolutionCatalogVO(objects, conversions, workflows.options(objects), statistics, templates);
     }
 
     @BizLog(value = "保存应用方案", recordRequest = false, recordResponse = false)

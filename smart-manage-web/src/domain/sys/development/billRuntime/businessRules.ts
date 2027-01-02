@@ -337,7 +337,12 @@ export function compileBusinessRules(
     };
     const scope = ruleEvaluation(columns, steps, store);
     const changedEntries = changed?.entries as Record<string, Row[]> | undefined;
-    let all = !changed || !!changed.values || Object.hasOwn(changed, 'bizDate');
+    // 父字段与子行汇总可以双向依赖，修改任一行时按拓扑顺序重算相关表。
+    let all =
+      !changed ||
+      !!changed.values ||
+      Object.hasOwn(changed, 'bizDate') ||
+      definition.entities.some((entry) => !!entry.parentEntryId);
     for (const id of ordered) {
       const { field, entity } = columns.get(id)!;
       const isHead = entity.key === 'head';

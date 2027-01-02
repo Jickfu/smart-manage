@@ -38,6 +38,8 @@ export function useReport(params: ReportQuery, active: boolean) {
     recheck: () => void client.resetQueries({ queryKey, exact: true }),
     data: allowed && !error && query.fetchStatus === 'idle' ? query.data : undefined,
     refreshing: access.loading || query.isFetching,
+    canPrint: allowed && access.can(resource.permissions.print),
+    canExport: allowed && access.can(resource.permissions.export),
     error,
     denied: denied || isResourceUnavailable(error),
     refresh: () => (allowed ? void query.refetch() : void access.refetch()),

@@ -217,9 +217,9 @@ export function mappingIssue(form: PlanForm) {
       return key + ' 的目标规则编码须以小写字母开头，只能包含字母、数字或下划线，最多64位';
     if (kind === 'FLOW' && !/^[a-z][A-Za-z0-9_]{0,79}$/.test(targetKey))
       return key + ' 的目标流程编码须以小写字母开头，只能包含字母、数字或下划线，最多80位';
-    if (page && !targetKey.startsWith(form.target + '.'))
+    if ((page || kind === 'PRINT') && !targetKey.startsWith(form.target + '.'))
       return key + ' 的目标编码须以 ' + form.target + '. 开头';
-    if (page && !validPublishedKey(targetKey))
+    if ((page || kind === 'PRINT') && !validPublishedKey(targetKey))
       return (
         key +
         ' 的目标末段编码须以小写字母开头，用单个下划线分隔小写字母和数字，最多30位，不可使用保留名'

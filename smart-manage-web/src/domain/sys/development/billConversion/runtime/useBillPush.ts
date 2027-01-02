@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError } from '@/api/ApiError';
+import { definitiveRejection } from './pushReceipt';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -13,7 +13,7 @@ import { clearPushReceipt, pushReceiptKey, readPushReceipt, storePushReceipt } f
 import type { BillIdentity, PushCommand } from './types';
 import { useOpenBill } from './useOpenBill';
 
-function queries(bill: BillIdentity) {
+export function billRefreshKeys(bill: BillIdentity) {
   const { objectKey, id } = bill;
   return [
     ...(getBillQueries(objectKey, id) ?? [
@@ -52,14 +52,7 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
         return await billPushApi.execute(command);
       } catch (error) {
         // 仅首次请求收到明确的业务拒绝时才能结束核对。HTTP 200 包裹的系统异常同样不能证明未提交。
-        if (
-          !original &&
-          error instanceof ApiError &&
-          error.source === 'API' &&
-          (error.httpStatus ?? 200) < 500 &&
-          error.apiCode !== undefined &&
-          ((error.apiCode >= 100400 && error.apiCode < 100500) || error.apiCode === 200001)
-        ) {
+        if (!original && definitiveRejection(error)) {
           clearPushReceipt(key, bill, command);
         } else {
           setPending(receipt);
@@ -82,7 +75,7 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
       // 成功后导航或刷新失败也不能再发一次业务命令。
       await Promise.all([
         openBill(result),
-        refreshEditQueries(client, [...queries(bill), ...queries(target)]),
+        refreshEditQueries(client, [...billRefreshKeys(bill), ...billRefreshKeys(target)]),
       ]);
     },
   });

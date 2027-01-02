@@ -148,6 +148,7 @@
 - [应用复制与协同发布](./platform/development/application-release.md)
 - [按人员和任务检查投用条件](./platform/development/readiness.md)
 - [统计报表与应用首页](./platform/development/report.md)
+- [单据和报表打印](./platform/development/bill-print.md)
 - [函数与公式](./platform/development/formula.md)
 - [单据设计器与业务单据运行](./platform/development/bill-design.md)
 - [业务对象字段权限](./platform/development/field-access.md)
@@ -164,6 +165,7 @@
 采购应用（procurement）：
 
 - [采购申请](../smart-manage-server/domains/demo/docs/procurement/purchase-requisition.md)
+- [采购订单与分批入库](../smart-manage-server/domains/demo/docs/procurement/purchase-chain.md)
 
 办公应用（office）
 
@@ -191,5 +193,6 @@
 - [单据转换规则设计器与试算的设计背景](./proposals/bill-conversion.md)
 - [4M 基础资料引用、跨实体联动与列表查询提案](./proposals/reference-and-linkage.md)
 - [4N 完整应用样板与跨环境交付验证提案](./proposals/application-delivery-validation.md)
+- [4O–4Q 采购业务链、操作服务与报表打印提案](./proposals/procurement-business-chain.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

@@ -1,0 +1,37 @@
+{
+  "id": null,
+  "version": null,
+  "definition": {
+    "reportKey": "demo.procurement.schedule_progress",
+    "name": "交货计划执行",
+    "objectKey": "demo.procurement.purchase_order",
+    "sourceVersion": 1,
+    "fieldId": "schedule_quantity",
+    "fieldType": "DECIMAL",
+    "scale": 6,
+    "unit": null,
+    "grouping": "MONTH",
+    "statuses": [
+      "C"
+    ],
+    "period": "YEAR",
+    "lines": {
+      "mode": "PROGRESS",
+      "entryId": "deliverySchedules",
+      "columns": [
+        "item_materialName",
+        "item_unit",
+        "schedule_deliveryDate",
+        "schedule_quantity"
+      ],
+      "unitFieldId": "item_unit",
+      "ruleNumber": "createPurchaseReceipt",
+      "measuredEntryId": "deliverySchedules",
+      "measureFieldId": "schedule_quantity",
+      "sortFieldId": "schedule_deliveryDate",
+      "descending": false,
+      "drill": true
+    }
+  },
+  "workspaceGroupId": null
+}

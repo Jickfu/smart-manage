@@ -44,10 +44,11 @@ class ReleasePlanner {
     private final PublicationImpact impact;
     private final JsonMapper json;
     private final ReleaseGroups groups;
+    private final sm.domain.sys.development.billprint.contract.PrintDelivery prints;
 
     record Batch(ReleaseSelection selection, DirectoryCatalog.Target target, SolutionDirectory directory,
             Map<String, BillDelivery.Plan> objects, List<RuleChange> conversions, List<ReportDelivery.Plan<ReportDefinition>> pages,
-            ReportDelivery.Plan<HomeLayout> home, List<WorkflowDevelopment.Plan> flows, ReleaseGroups.Snapshot grouping, List<Step> steps, List<String> issues, String evidence) {
+            List<sm.domain.sys.development.billprint.contract.PrintDelivery.Plan> templates, ReportDelivery.Plan<HomeLayout> home, List<WorkflowDevelopment.Plan> flows, ReleaseGroups.Snapshot grouping, List<Step> steps, List<String> issues, String evidence) {
     }
 
     Batch prepare(ApplicationReleaseVO view) {
@@ -74,16 +75,36 @@ class ReleasePlanner {
             errors.addAll(impact.issues(objects.changed(), selection.keys(Kind.RULE), selection.keys(Kind.REPORT), changedRules));
         }
         var pagePlans = prepareReports(selection, objects.descriptors(), steps);
+        solutions.checkMeasurements(conversions, pagePlans, errors);
+        if (!copy) {
+            var printSources = new TreeSet<>(objects.changed());
+            pagePlans.stream().filter(item -> item.previousVersion() > 0 && item.version() != item.previousVersion()).forEach(item -> printSources.add(item.definition().reportKey()));
+            solutions.checkPrintSources(printSources, selection.keys(Kind.PRINT), errors);
+        }
+        var templates = new ArrayList<sm.domain.sys.development.billprint.contract.PrintDelivery.Plan>();
+        for (var item : selection.items(Kind.PRINT)) {
+            var dependency = selection.resource(item).dependencies().getFirst().split(":", 2);
+            var key = selection.mapping(Kind.valueOf(dependency[0])).get(dependency[1]);
+            check(key != null, "请同时选择打印来源：" + dependency[1]);
+            var bill = objects.descriptors().get(key);
+            Integer version = pagePlans.stream().filter(page -> page.definition().reportKey().equals(key)).map(ReportDelivery.Plan::version).findFirst().orElse(null);
+            var template = copy
+                    ? prints.plan(prints.findPublished(item.key(), false).definition().bind(item.targetKey(), key, 1), bill, version)
+                    : prints.planDraft(item.key(), bill, version);
+            check(!copy || template.previousVersion() == 0, "目标模板已存在：" + item.targetKey());
+            templates.add(template);
+            steps.add(new Step(Kind.PRINT, item.targetKey(), template.definition().name(), template.previousVersion(), template.version(), List.of("打印来源 " + key + " V" + template.definition().sourceVersion())));
+        }
         var home = prepareHome(selection, pagePlans, steps, errors);
         var flows = errors.isEmpty() ? prepareFlows(selection, approvals, steps) : List.<WorkflowDevelopment.Plan>of();
         var designs = objects.plans();
         if (!errors.isEmpty()) {
-            return new Batch(selection, target, directory, designs, conversions, pagePlans, home, flows, null, List.copyOf(steps), List.copyOf(errors), null);
+            return new Batch(selection, target, directory, designs, conversions, pagePlans, templates, home, flows, null, List.copyOf(steps), List.copyOf(errors), null);
         }
         var grouping = copy ? groups.snapshot(view.application(), source.app().appId()) : null;
         // 执行前对照整批版本、目录和已编译的结果。选择以外的单据编辑不应使本计划失效。
         var evidence = new ArrayList<Object>();
-        evidence.addAll(List.of(source.app(), target, new TreeMap<>(source.menus()), baseline, steps, flows, conversions, pagePlans));
+        evidence.addAll(List.of(source.app(), target, new TreeMap<>(source.menus()), baseline, steps, flows, conversions, pagePlans, templates));
         designs.values().forEach(plan -> {
             evidence.add(plan.definition());
             evidence.add(new TreeMap<>(plan.referenceSources()));
@@ -94,7 +115,7 @@ class ReleasePlanner {
         if (home != null) {
             evidence.add(home);
         }
-        return new Batch(selection, target, directory, designs, conversions, pagePlans, home, flows, grouping, List.copyOf(steps), List.of(), SolutionArchive.hash(json.writeValueAsBytes(evidence)));
+        return new Batch(selection, target, directory, designs, conversions, pagePlans, templates, home, flows, grouping, List.copyOf(steps), List.of(), SolutionArchive.hash(json.writeValueAsBytes(evidence)));
     }
 
     private Map<String, ReleaseCatalog.Entry> verifyMembers(ReleaseSelection selection, List<Step> steps) {
@@ -191,12 +212,13 @@ class ReleasePlanner {
             String key = item.targetKey();
             String sourceKey = selection.resource(item).dependencies().getFirst().substring("BILL:".length());
             var bill = candidates.get(references.get(sourceKey));
-            check(bill != null, "报表缺少候选源单：" + sourceKey);
+            check(bill != null || !copy, "复制应用时须为报表提供目标应用内的已发布来源：" + sourceKey);
             ReportDelivery.Plan<ReportDefinition> plan;
             if (copy) {
                 var original = reports.find(item.key()).definition();
                 var report = new ReportDefinition(key, original.name(), bill.objectKey(), bill.version(), original.fieldId(), original.fieldType(),
-                        original.scale(), original.unit(), original.grouping(), original.statuses(), original.period());
+                        original.scale(), original.unit(), original.grouping(), original.statuses(), original.period(),
+                        original.lines() == null || !original.lines().chain() ? original.lines() : original.lines().copyWithRule(selection.mapping(Kind.RULE).get(original.lines().ruleNumber())));
                 plan = reports.plan(report, bill, view.target());
                 check(plan.previousVersion() == 0, "报表目标已存在：" + key);
             } else {
@@ -204,7 +226,7 @@ class ReleasePlanner {
             }
             pagePlans.add(plan);
             var details = new ArrayList<>(selection.resource(item).details());
-            details.add("绑定 " + bill.objectKey() + " V" + bill.version());
+            details.add("绑定 " + plan.definition().objectKey() + " V" + plan.definition().sourceVersion());
             steps.add(new Step(Kind.REPORT, key, plan.definition().name(), plan.previousVersion(), plan.version(), details));
         }
         return pagePlans;

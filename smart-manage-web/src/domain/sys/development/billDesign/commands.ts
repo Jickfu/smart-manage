@@ -1,8 +1,132 @@
-import { isCalculatedField } from '../billRuntime/billValues';
+import { isCalculatedField, isMultiple, referenceProperties } from '../billRuntime/billValues';
 import { commandNames } from '../billRuntime/commandModel';
-import type { BillButtonCommand, BillDefinition, BillField } from '../billRuntime/types';
+import type {
+  BillActionInput,
+  BillActionStep,
+  BillButtonCommand,
+  BillDefinition,
+  BillField,
+} from '../billRuntime/types';
 import { acceptsDraftValue } from './designOptions';
 import type { DesignCatalog } from './types';
+
+export const remainingPlanKey = 'fillRemaining.v1';
+
+export function commandFields(
+  definition: BillDefinition,
+  command: BillButtonCommand,
+  parameter: string,
+) {
+  if (command.handler !== remainingPlanKey) return definition.entities[0]?.fields ?? [];
+  const children = definition.entities.filter(
+    (item) =>
+      item.parentEntryId &&
+      item.quantityFieldId &&
+      (parameter === 'quantity' || item.parentQuantityFieldId === command.bindings?.quantity) &&
+      (parameter === 'quantity' ||
+        parameter === 'allocated' ||
+        item.quantityFieldId === command.bindings?.allocated),
+  );
+  return definition.entities.flatMap((entity) => {
+    if (parameter === 'quantity')
+      return entity.fields.filter((field) =>
+        children.some((child) => child.parentQuantityFieldId === field.id),
+      );
+    if (parameter === 'allocated')
+      return entity.fields.filter((field) =>
+        children.some((child) => child.quantityFieldId === field.id),
+      );
+    return children.some(
+      (child) => (parameter === 'date' ? child.parentEntryId : child.id) === entity.id,
+    )
+      ? entity.fields
+      : [];
+  });
+}
+
+/** 和服务参数校验共用输入来源，引用基础属性与业务规则保持一致。 */
+export function serviceInputs(
+  definition: BillDefinition,
+  command: BillButtonCommand,
+  catalog: DesignCatalog,
+  step: BillActionStep,
+  index: number,
+  type: BillField['type'],
+) {
+  const options: { label: string; input: BillActionInput }[] = [
+    { label: '固定值', input: { kind: 'LITERAL', literal: type === 'BOOLEAN' ? false : '' } },
+  ];
+  const scope = definition.entities.find((entity) => entity.id === step.entityId);
+  for (const entity of definition.entities) {
+    const readable =
+      entity.key === 'head' || entity.id === step.entityId || entity.id === scope?.parentEntryId;
+    for (const field of entity.fields) {
+      const label = entity.name + ' / ' + field.name;
+      if (readable && field.type === type)
+        options.push({ label, input: { kind: 'FIELD', source: field.id } });
+      if (readable && !isMultiple(field))
+        for (const property of referenceProperties(field)) {
+          if ((property.type === 'ENUM' ? 'TEXT' : property.type) === type)
+            options.push({
+              label: label + ' / ' + property.name,
+              input: { kind: 'FIELD', source: field.id, property: property.id },
+            });
+        }
+      if (
+        (type === 'INTEGER' || type === 'DECIMAL') &&
+        field.type === type &&
+        entity.key !== 'head' &&
+        (scope?.key === 'head' || entity.parentEntryId === scope?.id)
+      ) {
+        options.push({ label: '合计 / ' + label, input: { kind: 'SUM', source: field.id } });
+      }
+    }
+  }
+  if (type === 'DATE')
+    options.push({ label: '运行参数 / 业务日期', input: { kind: 'CONTEXT', source: 'bizDate' } });
+  if (type === 'TEXT')
+    for (const [source, label] of Object.entries({
+      userId: '操作人 ID',
+      orgId: '当前组织 ID',
+      billId: '当前单据 ID',
+    })) {
+      options.push({ label: '运行参数 / ' + label, input: { kind: 'CONTEXT', source } });
+    }
+  command.steps?.slice(0, index).forEach((previous, position) => {
+    if (previous.when || previous.entityId !== step.entityId) return;
+    const handler = catalog.commands?.find((item) => item.key === previous.handler);
+    for (const parameter of handler?.parameters ?? []) {
+      if (handler?.writable.includes(parameter.key) && parameter.types.includes(type)) {
+        options.push({
+          label: '步骤 ' + (position + 1) + ' / ' + handler.name + ' / ' + parameter.name,
+          input: { kind: 'OUTPUT', source: previous.id + '.' + parameter.key },
+        });
+      }
+    }
+  });
+  return options;
+}
+
+// 配置文件省略空属性，服务端草稿可能显式返回 null。固定值内容由独立输入控件维护。
+export function matchesInput(option: BillActionInput, input: BillActionInput | undefined) {
+  return (
+    option.kind === input?.kind &&
+    (option.source ?? null) === (input.source ?? null) &&
+    (option.property ?? null) === (input.property ?? null)
+  );
+}
+
+export function serviceFields(command: BillButtonCommand) {
+  return (
+    command.steps?.flatMap((step) => [
+      ...Object.values(step.outputs),
+      ...Object.values(step.inputs).flatMap((input) =>
+        input.source && (input.kind === 'FIELD' || input.kind === 'SUM') ? [input.source] : [],
+      ),
+      ...(step.when ? [step.when.fieldId] : []),
+    ]) ?? []
+  );
+}
 
 export const iconLabels = {
   save: '保存',
@@ -20,6 +144,40 @@ export function positionsOf(
   if (operation === 'custom') return ['edit', 'list', 'row'];
   if (operation === 'save' || operation === 'submit' || operation === 'validate') return ['edit'];
   return ['list', 'row'];
+}
+
+function absent(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
+}
+
+function validCondition(condition: BillButtonCommand['enabledWhen']) {
+  return (
+    absent(condition) ||
+    (typeof condition === 'object' &&
+      typeof condition.fieldId === 'string' &&
+      ['EQ', 'NE', 'CONTAINS', 'EMPTY', 'NOT_EMPTY'].includes(condition.operator) &&
+      (absent(condition.value) ||
+        typeof condition.value === 'string' ||
+        typeof condition.value === 'boolean'))
+  );
+}
+
+function validInput(value: unknown) {
+  if (typeof value !== 'object' || !value || Array.isArray(value)) return false;
+  const input = value as Partial<BillActionInput>;
+  if (!absent(input.property) && (input.kind !== 'FIELD' || typeof input.property !== 'string'))
+    return false;
+  if (input.kind === 'LITERAL')
+    return (
+      absent(input.source) &&
+      (typeof input.literal === 'string' || typeof input.literal === 'boolean')
+    );
+  return (
+    !!input.kind &&
+    ['FIELD', 'SUM', 'OUTPUT', 'CONTEXT'].includes(input.kind) &&
+    typeof input.source === 'string' &&
+    absent(input.literal)
+  );
 }
 
 export function isBillCommand(value: unknown): value is BillButtonCommand {
@@ -41,7 +199,7 @@ export function isBillCommand(value: unknown): value is BillButtonCommand {
     !item.name.trim() ||
     item.name.length > 40 ||
     typeof item.enabled !== 'boolean' ||
-    (item.icon != null &&
+    (!absent(item.icon) &&
       (typeof item.icon !== 'string' || !Object.hasOwn(iconLabels, item.icon))) ||
     !Array.isArray(item.positions) ||
     !item.positions.length ||
@@ -50,21 +208,41 @@ export function isBillCommand(value: unknown): value is BillButtonCommand {
   )
     return false;
   if (item.operation !== 'custom')
-    return item.handler == null && item.bindings == null && item.enabledWhen == null;
-  if (item.enabledWhen != null) {
-    const condition = item.enabledWhen;
-    if (
-      typeof condition !== 'object' ||
-      typeof condition.fieldId !== 'string' ||
-      !['EQ', 'NE', 'CONTAINS', 'EMPTY', 'NOT_EMPTY'].includes(condition.operator) ||
-      (condition.value != null &&
-        typeof condition.value !== 'string' &&
-        typeof condition.value !== 'boolean')
-    )
-      return false;
-  }
+    return (
+      absent(item.handler) &&
+      absent(item.bindings) &&
+      absent(item.enabledWhen) &&
+      absent(item.batchMode) &&
+      absent(item.notifyAfterCommit) &&
+      absent(item.steps)
+    );
+  if (!validCondition(item.enabledWhen)) return false;
   return (
+    item.id !== 'print' &&
     !Object.hasOwn(commandNames, item.id) &&
+    (absent(item.batchMode) ||
+      (['EACH', 'GROUP'].includes(item.batchMode) && item.positions.includes('list'))) &&
+    (absent(item.notifyAfterCommit) || typeof item.notifyAfterCommit === 'boolean') &&
+    (absent(item.steps) ||
+      (Array.isArray(item.steps) &&
+        item.steps.length <= 16 &&
+        item.steps.every(
+          (step) =>
+            step &&
+            typeof step.id === 'string' &&
+            /^[a-zA-Z0-9_-]{1,60}$/.test(step.id) &&
+            validCondition(step.when) &&
+            typeof step.handler === 'string' &&
+            typeof step.entityId === 'string' &&
+            step.inputs &&
+            typeof step.inputs === 'object' &&
+            !Array.isArray(step.inputs) &&
+            step.outputs &&
+            typeof step.outputs === 'object' &&
+            !Array.isArray(step.outputs) &&
+            Object.values(step.inputs).every(validInput) &&
+            Object.values(step.outputs).every((output) => typeof output === 'string'),
+        ))) &&
     typeof item.handler === 'string' &&
     !!item.handler &&
     typeof item.bindings === 'object' &&
@@ -120,12 +298,12 @@ export function checkCommands(definition: BillDefinition, catalog: DesignCatalog
         return '请先将操作条件字段“' + field.name + '”加入列表';
     }
     const handler = catalog.commands?.find((item) => item.key === command.handler);
-    if (!handler) return '操作处理器未部署：' + command.handler;
+    if (!handler?.events.includes('command.execute')) return '操作处理器未部署：' + command.handler;
     if (Object.keys(command.bindings ?? {}).length !== handler.parameters.length)
       return '请完整配置“' + command.name + '”的参数';
     const targets = new Set<string>();
     for (const parameter of handler.parameters) {
-      const field = definition.entities[0]?.fields.find(
+      const field = commandFields(definition, command, parameter.key).find(
         (item) => item.id === command.bindings?.[parameter.key],
       );
       if (!field || !parameter.types.includes(field.type))
@@ -136,5 +314,46 @@ export function checkCommands(definition: BillDefinition, catalog: DesignCatalog
         targets.add(field.id);
       }
     }
+    const steps = new Set<string>();
+    const consumed = new Set<string>();
+    for (const [index, step] of (command.steps ?? []).entries()) {
+      const service = catalog.commands?.find(
+        (item) => item.key === step.handler && item.events.includes('command.service'),
+      );
+      const scope = definition.entities.find((item) => item.id === step.entityId);
+      if (!service || !scope || steps.has(step.id)) return '请核对操作服务、步骤标识及运行实体';
+      steps.add(step.id);
+      if (step.when && !scope.fields.some((field) => field.id === step.when!.fieldId))
+        return '服务执行条件字段不存在';
+      if (command.handler === remainingPlanKey && !service.preparation)
+        return '补齐交货计划只允许支持预览的服务';
+      if (Object.keys(step.inputs).length !== service.parameters.length)
+        return '请核对服务参数个数';
+      for (const param of service.parameters) {
+        const input = step.inputs[param.key];
+        if (!input || (input.kind === 'LITERAL' ? absent(input.literal) : !input.source))
+          return '请为“' + service.name + '”配置' + param.name;
+        const options = serviceInputs(definition, command, catalog, step, index, param.types[0]!);
+        if (!options.some((option) => matchesInput(option.input, input))) {
+          if (input.kind === 'OUTPUT') return '服务只能引用同一实体已执行且类型匹配的前序输出';
+          return '服务参数来源类型或执行范围不匹配：' + param.name;
+        }
+        if (input.kind === 'OUTPUT' && input.source) consumed.add(input.source.split('.')[0]!);
+      }
+      for (const [key, fieldId] of Object.entries(step.outputs)) {
+        const field = scope.fields.find((item) => item.id === fieldId);
+        if (
+          !field ||
+          !service.writable.includes(key) ||
+          !service.parameters.some((item) => item.key === key && item.types.includes(field.type)) ||
+          targets.has(fieldId) ||
+          !commandWritable(definition, field)
+        )
+          return '服务输出字段缺失、不可写或重复回填';
+        targets.add(fieldId);
+      }
+    }
+    if (command.steps?.some((step) => !Object.keys(step.outputs).length && !consumed.has(step.id)))
+      return '请为每个服务选择回填字段或在后续步骤使用其输出';
   }
 }

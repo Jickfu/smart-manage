@@ -4,7 +4,7 @@ import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
-/** 设计选择只公开同应用单头可统计字段。 */
+/** 设计选择只公开同应用来源的可选列和计量关系。 */
 @Schema(description = "报表数据源和首页卡片目录")
 public record ReportCatalogVO(
         @Schema(description = "可用源单据") List<Source> sources,
@@ -15,7 +15,27 @@ public record ReportCatalogVO(
             @Schema(description = "显示名称") String name,
             @Schema(description = "绑定的发布版本") int version,
             @Schema(description = "是否启用审批") boolean workflow,
-            @Schema(description = "可合计字段") List<Field> fields) {
+            @Schema(description = "可合计字段") List<Field> fields,
+            @Schema(description = "来源为代码单据") boolean code,
+            @Schema(description = "单头及各级分录") List<Entry> entries,
+            @Schema(description = "可按行计算进度的规则") List<Rule> rules) {
+    }
+
+    @Schema(description = "明细数据源")
+    public record Entry(
+            @Schema(description = "实体标识，单头为空") String id,
+            @Schema(description = "名称") String name,
+            @Schema(description = "父分录标识") String parentEntryId,
+            @Schema(description = "父行计量字段") String parentQuantityFieldId,
+            @Schema(description = "子行计量字段") String quantityFieldId,
+            @Schema(description = "可选字段") List<Field> fields) {
+    }
+
+    @Schema(description = "已发布分次规则")
+    public record Rule(
+            @Schema(description = "规则编码") String number,
+            @Schema(description = "计量实体标识") String entryId,
+            @Schema(description = "计量字段标识") String fieldId) {
     }
 
     @Schema(description = "可合计的单头字段")

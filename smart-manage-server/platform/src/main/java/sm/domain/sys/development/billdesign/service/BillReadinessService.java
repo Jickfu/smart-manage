@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillStatistics;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.RegisteredRelease;
@@ -31,6 +32,20 @@ public class BillReadinessService {
     private final CurrentUserContext current;
     private final BillDefinitionCodec codec;
     private final BillFieldAccessService fieldAccess;
+    private final BillObjectCatalogService catalog;
+    private final sm.domain.sys.development.billdesign.contract.BillProjection projection;
+
+    public Statistic inspectProjection(String key, int version, java.util.Set<String> fields, Long orgId, Long userId) {
+        var descriptor = catalog.describe(key);
+        check(descriptor.version() == version && projection.supports(descriptor), "来源单据已换版或缺少批量查询能力");
+        if ("CODE".equals(descriptor.definitionSource())) {
+            return new Statistic(descriptor.name(), null, null, true);
+        }
+        var model = codec.read(designs.designRelease(key).definition());
+        var access = userId == null ? BillFieldAccess.UNRESTRICTED : fieldAccess.resolve(model, orgId, userId);
+        var unavailable = model.entities().stream().flatMap(section -> section.fields().stream()).filter(field -> fields.contains(field.id()) && !access.readable(field.id())).findFirst();
+        return new Statistic(model.name(), model.dataPolicy(), unavailable.map(BillDefinitionForm.Field::name).orElse(null), unavailable.isEmpty());
+    }
 
     public record Statistic(String sourceName, BillDataPolicy policy, String metricName, boolean readable) {
     }

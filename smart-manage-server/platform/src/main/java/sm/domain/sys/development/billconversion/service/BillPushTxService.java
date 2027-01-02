@@ -66,7 +66,8 @@ class BillPushTxService {
         return drawRoutes(request.targetKey(), null, null).stream().map(route -> {
             var release = route.release();
             var source = route.source();
-            return new DrawOptionVO(release.ruleId(), release.publishedVersion(), release.name(), release.number(), source.objectKey(), source.name());
+            var grouping = decode(release).rule().grouping();
+            return new DrawOptionVO(release.ruleId(), release.publishedVersion(), release.name(), release.number(), source.objectKey(), source.name(), grouping != null, grouping != null && grouping.append());
         }).toList();
     }
 
@@ -150,7 +151,7 @@ class BillPushTxService {
                     var entries = quantities.groups(plan, snapshot.target().objectKey(), document, usages.getOrDefault(release.ruleId(), List.of()), request.businessDate(), targets);
                     choices.add(new PushOptionVO(release.ruleId(), release.publishedVersion(), release.name(),
                             snapshot.target().objectKey(), snapshot.target().name(), snapshot.rule().allowRepeat(), !snapshot.rule().writebacks().isEmpty(),
-                            entries.stream().map(PushQuantities.Group::option).toList()));
+                            entries.stream().map(PushQuantities.Group::option).toList(), PushGrouping.option(snapshot)));
                 }
             } catch (BizException failure) {
                 // 单条规则的依赖可能已更新、停用或对当前人不可见，不影响同一源单的其他规则。
@@ -187,6 +188,7 @@ class BillPushTxService {
             return new Input(null, null, null, replay, Map.of());
         }
         var snapshot = published(request);
+        check(snapshot.rule().grouping() == null, "请通过分配预览确认分组下推");
         var source = gateway.read(request.objectKey(), snapshot.source().version(), request.id());
         current(source.header().version() == request.version());
         var plan = execution.compile(snapshot);
@@ -201,6 +203,10 @@ class BillPushTxService {
     }
 
     public PushReceiptVO persist(PushExecuteForm request, Input input, BillDraft draft, Map<String, List<Long>> rowSources) {
+        return persist(request, input, new PushExecution.Candidate(draft, rowSources));
+    }
+
+    public PushReceiptVO persist(PushExecuteForm request, Input input, PushExecution.Candidate candidate) {
         organization(request.expectedOrgId());
         var replay = replay(request);
         if (replay != null) {
@@ -216,7 +222,7 @@ class BillPushTxService {
         check(available(snapshot, request.id(), request.ruleId()), "已有有效目标单，此规则不允许重复下推");
         var target = snapshot.target();
         var origin = new PushExecution.Origin(request.expectedOrgId(), user.getUserId(), request.ruleId(), request.publishedVersion(), request.businessDate(), request.requestId(), null);
-        var created = execution.save(origin, source, snapshot, input.plan(), new PushExecution.Candidate(draft, rowSources), input.quantities());
+        var created = execution.save(origin, source, snapshot, input.plan(), candidate, input.quantities());
         return new PushReceiptVO(target.objectKey(), target.name(), created.header().id(), created.header().number(), StandardBillStatus.SAVED.getValue().equals(created.header().billStatus()), false);
     }
 
@@ -227,6 +233,7 @@ class BillPushTxService {
     private PushReceiptVO replay(PushExecuteForm request) {
         // 重放要早于版本检查。首次反写可能已经推进源单版本，后续发布也不能改变原凭证。
         mapper.serialize("bill-push:request:" + request.expectedOrgId() + ":" + user.getUserId() + ":" + request.requestId());
+        check(mapper.batch(request.expectedOrgId(), user.getUserId(), request.requestId()) == null, "请求标识已用于分组下推");
         var previous = mapper.request(request.expectedOrgId(), user.getUserId(), request.requestId());
         if (previous == null) {
             return null;

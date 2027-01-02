@@ -1,0 +1,36 @@
+{
+  "id": null,
+  "version": null,
+  "definition": {
+    "reportKey": "demo.procurement.order_allocations",
+    "name": "订货来源分配",
+    "objectKey": "demo.procurement.purchase-requisition",
+    "sourceVersion": 1,
+    "fieldId": null,
+    "fieldType": null,
+    "scale": null,
+    "unit": null,
+    "grouping": "MONTH",
+    "statuses": [
+      "B"
+    ],
+    "period": "YEAR",
+    "lines": {
+      "mode": "ALLOCATION",
+      "entryId": "purchaseItems",
+      "columns": [
+        "item_materialName",
+        "item_quantity",
+        "item_unit"
+      ],
+      "unitFieldId": "item_unit",
+      "ruleNumber": "createPurchaseOrder",
+      "measuredEntryId": "purchaseItems",
+      "measureFieldId": "item_quantity",
+      "sortFieldId": "item_materialName",
+      "descending": false,
+      "drill": true
+    }
+  },
+  "workspaceGroupId": null
+}

@@ -56,6 +56,7 @@ final class BillValues {
         }
         check(form.id() == null ? form.version() == null : form.id() > 0 && form.version() != null && form.version() >= 0, "请核对单据标识和版本");
         check(form.entries() != null && form.entries().size() == model.entities().size() - 1, "请提交全部分录");
+        BillEntryLinks.checkRows(model, form, previous);
         var context = context(model, form, submit, userId);
         var defaults = new BillReferenceDefaults(model, context, references);
         boolean compute = BillSelectionPlan.extended(model) || model.rules() != null && model.rules().stream().anyMatch(rule -> rule.enabled() && "ASSIGN".equals(rule.action()));
@@ -111,6 +112,9 @@ final class BillValues {
                     throw new BizException(ResultEnum.PARAM_ERROR, entity.name() + "第" + index + "行 / " + failure.getMsg());
                 }
             }
+        }
+        if (submit) {
+            BillEntryLinks.verifyQuantities(model, command);
         }
         sums(model, command.entries()).forEach((key, value) -> check(value.equals(command.values().get(key)), "明细合计不可改写"));
         BillRowRules.verify(model.entities().getFirst(), command.values(), submit || model.hasMasterData());

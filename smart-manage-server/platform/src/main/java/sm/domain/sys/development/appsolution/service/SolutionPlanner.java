@@ -24,6 +24,7 @@ import sm.domain.sys.development.appsolution.service.SolutionPackage.Member;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.HomeLayout;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
@@ -50,12 +51,13 @@ class SolutionPlanner {
     private final CurrentUserContext user;
     private final DirectoryInstallation directories;
     private final ReportDelivery reports;
+    private final PrintDelivery prints;
 
     record RuleChange(ConversionDelivery.Resource source, ConversionDelivery.Plan plan) {
     }
 
     record Plan(SolutionPlanVO view, Installed previous, List<BillDelivery.Plan> bills, List<RuleChange> rules, List<Baseline> baseline, DirectoryInstallation.Plan directory,
-            List<ReportDelivery.Plan<ReportDefinition>> reports, ReportDelivery.Plan<HomeLayout> home) {
+            List<ReportDelivery.Plan<ReportDefinition>> reports, ReportDelivery.Plan<HomeLayout> home, List<PrintDelivery.Plan> prints) {
     }
 
     private record Confirmation(String digest, Long actor, Installed previous, List<Baseline> baseline, List<SolutionStepVO> changes,
@@ -108,6 +110,7 @@ class SolutionPlanner {
         var designs = new ArrayList<BillDelivery.Plan>();
         var conversions = new ArrayList<RuleChange>();
         var statistics = new ArrayList<ReportDelivery.Plan<ReportDefinition>>();
+        var templates = new ArrayList<PrintDelivery.Plan>();
         ReportDelivery.Plan<HomeLayout> home = null;
         var baseline = new ArrayList<Baseline>();
         var definitions = new ArrayList<JsonNode>();
@@ -213,6 +216,9 @@ class SolutionPlanner {
                 }
                 try {
                     var source = candidates.get(report.objectKey());
+                    if (source == null) {
+                        source = reports.codeSource(report);
+                    }
                     var plan = reports.plan(report, source, creating ? manifest.application() : null);
                     recordPage(managed, member, plan, issues, baseline);
                     statistics.add(plan);
@@ -221,6 +227,19 @@ class SolutionPlanner {
                 } catch (BizException exception) {
                     issues.add("报表 " + member.key() + " · " + exception.getMsg());
                 }
+            }
+            checkMeasurements(conversions, statistics, issues);
+            var printSources = new TreeSet<>(changed);
+            statistics.stream().filter(item -> item.previousVersion() > 0 && item.version() != item.previousVersion()).forEach(item -> printSources.add(item.definition().reportKey()));
+            checkPrintSources(printSources, bundle.prints().keySet(), issues);
+            for (var member : manifest.ofKind(SolutionPackage.PRINT)) {
+                var template = bundle.prints().get(member.key());
+                Integer reportVersion = statistics.stream().filter(item -> item.definition().reportKey().equals(template.sourceKey())).map(ReportDelivery.Plan::version).findFirst().orElse(null);
+                var plan = prints.plan(template, candidates.get(template.sourceKey()), reportVersion);
+                verify(managed, member, plan.previousVersion(), plan.previous() == null ? null : json.writeValueAsString(plan.previous()), issues);
+                baseline.add(base(member, plan.version(), json.writeValueAsString(plan.definition())));
+                templates.add(plan);
+                steps.add(step(member, plan.previousVersion(), plan.version(), List.of("打印来源 " + template.sourceKey() + " · V" + plan.definition().sourceVersion())));
             }
             if (bundle.home() != null && pages.size() == bundle.reports().size()) {
                 var member = manifest.ofKind(HOME).getFirst();
@@ -250,7 +269,45 @@ class SolutionPlanner {
         String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps, directoryView))) : "";
         var view = new SolutionPlanVO(manifest.number(), manifest.name(), manifest.lineage(), manifest.description(), manifest.application(), manifest.release(), bundle.digest(), token,
                 previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts, directoryView);
-        return new Review(new Plan(view, previous, designs, conversions, baseline, directory, statistics, home), assessment);
+        return new Review(new Plan(view, previous, designs, conversions, baseline, directory, statistics, home, templates), assessment);
+    }
+
+    /** 计划中的数量绑定尚未落库。对比候选规则与报表，并保护未在本批选择的现行报表。 */
+    void checkMeasurements(List<RuleChange> rules, List<ReportDelivery.Plan<ReportDefinition>> pages, List<String> issues) {
+        if (rules.isEmpty()) {
+            return;
+        }
+        var selected = new LinkedHashMap<String, ReportDefinition>();
+        pages.forEach(page -> selected.put(page.definition().reportKey(), page.definition()));
+        var candidates = new HashMap<String, JsonNode>();
+        for (var rule : rules) {
+            candidates.put(rule.plan().number(), json.readTree(rule.plan().definition()));
+        }
+        reports.dependingOn(candidates.keySet()).forEach(item -> selected.putIfAbsent(item.reportKey(), item));
+        for (var report : selected.values()) {
+            var lines = report.lines();
+            if (lines == null || !lines.chain()) {
+                continue;
+            }
+            var rule = candidates.get(lines.ruleNumber());
+            if (rule != null && !matchesMeasurement(rule, report)) {
+                issues.add("报表 " + report.reportKey() + " 与候选规则 " + lines.ruleNumber() + " 的计量字段不匹配，请同步更新");
+            }
+        }
+    }
+
+    static boolean matchesMeasurement(JsonNode rule, ReportDefinition report) {
+        var source = rule.path("source");
+        return report.objectKey().equals(source.path("objectKey").asString()) && source.path("version").asInt() == report.sourceVersion()
+                && rule.path("entries").values().stream().anyMatch(entry -> entry.path("sourceEntryId").asString().equals(report.lines().measuredEntryId())
+                        && entry.path("sourceQuantityFieldId").asString().equals(report.lines().measureFieldId()));
+    }
+
+    void checkPrintSources(Set<String> changed, java.util.Collection<String> selected, List<String> issues) {
+        var missing = prints.affected(changed).stream().filter(key -> !selected.contains(key)).toList();
+        if (!missing.isEmpty()) {
+            issues.add("请一并重绑已启用的打印模板：" + String.join("、", missing));
+        }
     }
 
     private void recordPage(Map<String, Baseline> managed, Member member, ReportDelivery.Plan<?> plan, List<String> issues, List<Baseline> baseline) {

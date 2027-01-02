@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/ApiError';
 import type { BillIdentity, PushCommand } from './types';
 
 type PushReceipt = Pick<
@@ -59,4 +60,14 @@ export function clearPushReceipt(key: string, bill: BillIdentity, receipt: PushR
   } catch {
     // 不因本地清理失败而把已经完成的下推报告为失败。
   }
+}
+
+export function definitiveRejection(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.source === 'API' &&
+    (error.httpStatus ?? 200) < 500 &&
+    error.apiCode !== undefined &&
+    ((error.apiCode >= 100400 && error.apiCode < 100500) || error.apiCode === 200001)
+  );
 }

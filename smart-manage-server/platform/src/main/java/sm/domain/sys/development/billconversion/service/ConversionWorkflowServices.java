@@ -91,7 +91,8 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         var snapshot = json.readValue(release.definition(), ConversionSnapshot.class);
         var source = snapshot.source();
         var target = snapshot.target();
-        if (!matches(source, sourceVersions) || !source.operations().contains(Operation.WORKFLOW)
+        // 当前自动节点声明仅接受一个来源ID、返回一个目标ID，不能静默丢弃分组结果或替用户填写分配参数。
+        if (snapshot.rule().grouping() != null || !matches(source, sourceVersions) || !source.operations().contains(Operation.WORKFLOW)
                 || !"METADATA".equals(source.definitionSource()) || !"METADATA".equals(target.definitionSource())) {
             return null;
         }

@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,6 +19,7 @@ import sm.domain.sys.development.billdesign.model.form.BillActionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.vo.BillActionResultVO.Change;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.service.BillRuntimeReader.Access;
@@ -35,11 +37,11 @@ final class BillActions {
 
     BillActions(List<BillActionHandler> providers) {
         var registered = new LinkedHashMap<String, BillActionHandler>();
-        Stream.concat(Stream.of(new NormalizeText()), providers.stream()).forEach(handler -> {
+        Stream.concat(Stream.concat(Stream.of(new NormalizeText()), BillActionServices.assignments()), providers.stream()).forEach(handler -> {
             var item = handler.definition();
             var names = new HashSet<String>();
             if (item.key() == null || !item.key().matches("[a-zA-Z][a-zA-Z0-9_.]{0,60}\\.v[1-9][0-9]{0,6}")
-                    || item.name() == null || item.name().isBlank() || item.writable().isEmpty()
+                    || BillRemainingPlan.KEY.equals(item.key()) || item.name() == null || item.name().isBlank() || item.writable().isEmpty()
                     || item.parameters().stream().anyMatch(parameter -> !BillChecks.safeKey(parameter.key()) || parameter.key().isBlank()
                             || !names.add(parameter.key()) || parameter.types().isEmpty() || !BillChecks.TYPES.containsAll(parameter.types()))
                     || !names.containsAll(item.writable()) || registered.putIfAbsent(item.key(), handler) != null) {
@@ -50,11 +52,13 @@ final class BillActions {
     }
 
     List<BillCatalogVO.Command> catalog() {
-        return handlers.values().stream().map(BillActionHandler::definition)
-                .map(item -> new BillCatalogVO.Command(item.key(), item.name(), item.parameters().stream()
-                        .map(parameter -> new BillCatalogVO.Parameter(parameter.key(), parameter.name(), parameter.types())).toList(),
-                        item.writable().stream().sorted().toList()))
-                .toList();
+        var catalog = handlers.values().stream().map(handler -> {
+            var item = handler.definition();
+            return new BillCatalogVO.Command(item.key(), item.name(), item.parameters().stream()
+                    .map(parameter -> new BillCatalogVO.Parameter(parameter.key(), parameter.name(), parameter.types())).toList(),
+                    item.writable().stream().sorted().toList(), BillActionServices.events(handler), handler.supportsPreparation());
+        }).toList();
+        return Stream.concat(catalog.stream(), Stream.of(BillRemainingPlan.COMMAND)).toList();
     }
 
     static List<BillActionForm> custom(BillDefinitionForm model) {
@@ -78,7 +82,7 @@ final class BillActions {
                     && item.positions().stream().allMatch(position -> position != null && POSITIONS.get(item.operation()).contains(position))
                     && new HashSet<>(item.positions()).size() == item.positions().size(), "操作与按钮位置不匹配");
             if (item.custom()) {
-                check(!POSITIONS.containsKey(item.id()), "自定义操作编码不能与标准操作重名");
+                check(!POSITIONS.containsKey(item.id()) && !"print".equals(item.id()), "自定义操作编码不能与标准操作重名");
                 if (item.enabledWhen() != null) {
                     BillFieldChecks.condition(model.entities().getFirst(), item.name(), item.enabledWhen());
                     if (item.positions().contains("list") || item.positions().contains("row")) {
@@ -89,8 +93,15 @@ final class BillActions {
                 }
                 check(!model.hasMasterData() && item.handler() != null && item.handler().length() <= 80 && item.bindings() != null
                         && item.bindings().size() <= 100 && item.bindings().keySet().stream().allMatch(BillChecks::safeKey)
-                        && fields.containsAll(item.bindings().values()), "自定义操作须绑定已登记的处理器和有效单头字段");
+                        && item.bindings().values().stream().allMatch(java.util.Objects::nonNull)
+                        && (BillRemainingPlan.KEY.equals(item.handler()) || fields.containsAll(item.bindings().values())), "自定义操作须绑定已登记的处理器和有效字段");
+                check(item.batchMode() == null || item.positions().contains("list") && Set.of("EACH", "GROUP").contains(item.batchMode()), "批量方式须绑定列表工具栏");
+                if (BillRemainingPlan.KEY.equals(item.handler())) {
+                    BillRemainingPlan.bind(model, item);
+                }
+                BillActionServices.structure(item);
             } else {
+                check(!item.extended(), "标准按钮不能设置自定义操作的服务或反馈");
                 check(item.positions().stream().allMatch(position -> placements.add(item.operation() + ":" + position)), "同一位置不能重复绑定标准操作");
                 check(("validate".equals(item.operation()) || model.operations().contains(item.operation())) && item.handler() == null && item.bindings() == null && item.enabledWhen() == null, "标准按钮须使用已启用的操作，不能绑定处理器");
             }
@@ -104,8 +115,13 @@ final class BillActions {
         }
         var fields = model.entities().getFirst().fields().stream().collect(Collectors.toMap(Field::id, Function.identity()));
         for (var item : commands) {
+            if (BillRemainingPlan.KEY.equals(item.handler())) {
+                BillRemainingPlan.bind(model, item);
+                BillActionServices.validate(model, item, Set.of(item.bindings().get("allocated"), item.bindings().get("targetDate")), handlers);
+                continue;
+            }
             var handler = handlers.get(item.handler());
-            check(handler != null, "自定义操作处理器未部署：" + item.handler());
+            check(handler != null && !BillActionServices.stepOnly(handler), "自定义操作处理器未部署：" + item.handler());
             var definition = handler.definition();
             check(item.bindings().size() == definition.parameters().size(), "请完整配置操作参数：" + item.name());
             var targets = new HashSet<String>();
@@ -117,6 +133,7 @@ final class BillActions {
                             && (model.dataPolicy() == null || !field.id().equals(model.dataPolicy().selfField())), "不可回填受保护或重复的字段：" + field.name());
                 }
             }
+            BillActionServices.validate(model, item, targets, handlers);
         }
     }
 
@@ -126,18 +143,64 @@ final class BillActions {
             return true;
         }
         var handler = handlers.get(command.handler());
-        return handler != null && (command.enabledWhen() == null || fields.readable(command.enabledWhen().fieldId()))
+        boolean plans = BillRemainingPlan.KEY.equals(command.handler());
+        return (plans || handler != null) && BillActionServices.allowed(command, fields) && (command.enabledWhen() == null || fields.readable(command.enabledWhen().fieldId()))
                 && command.bindings().values().stream().allMatch(fields::readable)
-                && handler.definition().writable().stream().map(command.bindings()::get).allMatch(fields::writable);
+                && (plans ? BillRemainingPlan.COMMAND.writable().stream() : handler.definition().writable().stream()).map(command.bindings()::get).allMatch(fields::writable);
     }
 
     BillSaveForm apply(Access access, BillRecordVO record, BillActionForm command, List<String> locked) {
+        return prepare(access, record, command, locked, null, false).form();
+    }
+
+    record Prepared(BillSaveForm form, List<Change> changes) {
+    }
+
+    Prepared prepare(Access access, BillRecordVO record, BillActionForm command, List<String> locked, BillReferences references, boolean preview) {
         validate(access.model());
         check(allowed(command, access.fields()), "缺少自定义操作所需的字段权限");
         // 永远用已锁定记录的值判断，列表及编辑页的状态都不是授权依据。
         check(command.enabledWhen() == null || BillRowRules.matches(access.model().entities().getFirst(), record.values(), command.enabledWhen()),
                 "当前记录不符合操作可用条件：" + command.name());
         var handler = handlers.get(command.handler());
+        boolean plans = BillRemainingPlan.KEY.equals(command.handler());
+        check(!preview || plans || handler.supportsPreparation(), "此处理器不能参加预览");
+        var changes = new ArrayList<Change>();
+        var values = new LinkedHashMap<>(record.values());
+        var rows = new LinkedHashMap<String, List<BillSaveForm.Row>>();
+        for (var section : access.model().entities().subList(1, access.model().entities().size())) {
+            rows.put(section.key(), record.entries().get(section.key()).stream().map(row -> new BillSaveForm.Row(row.id(), new LinkedHashMap<>(row.values()), null, null, row.parentRowId(), null)).toList());
+        }
+        var form = new BillSaveForm(access.model().objectKey(), access.version(), access.orgId(), record.id(), record.version(), record.bizDate(), values, rows);
+        long start = System.nanoTime();
+        boolean returned = false;
+        try {
+            if (plans) {
+                BillRemainingPlan.bind(access.model(), command).append(access, form, locked, changes);
+            } else {
+                processHeader(access, record, command, locked, handler, values, changes);
+            }
+            returned = true;
+        } finally {
+            if (!preview) {
+                // 主处理器和后续服务分别计时，后续步骤失败不能覆盖主处理器的真实回调结果。
+                BillExecution.phase("command.execute", command.handler(), "command:" + command.id(), System.nanoTime() - start, returned);
+            }
+        }
+        BillActionServices.execute(access, command, form, locked, handlers, references, changes, preview);
+        // 内部命令也走统一保存路径，受限值由保存器按持锁原行恢复。
+        for (var section : access.model().entities()) {
+            var protectedKeys = section.fields().stream().filter(field -> !access.fields().writable(field.id())).map(Field::key).toList();
+            if ("head".equals(section.key())) {
+                values.keySet().removeAll(protectedKeys);
+            } else {
+                rows.get(section.key()).forEach(row -> row.values().keySet().removeAll(protectedKeys));
+            }
+        }
+        return new Prepared(form, List.copyOf(changes));
+    }
+
+    private void processHeader(Access access, BillRecordVO record, BillActionForm command, List<String> locked, BillActionHandler handler, Map<String, Object> values, List<Change> log) {
         var fields = access.model().entities().getFirst().fields().stream().collect(Collectors.toMap(Field::id, Function.identity()));
         var arguments = new HashMap<String, Object>();
         command.bindings().forEach((name, fieldId) -> {
@@ -148,7 +211,6 @@ final class BillActions {
                 access.orgId(), access.userId(), Collections.unmodifiableMap(arguments));
         var changes = handler.apply(context);
         check(changes != null && handler.definition().writable().containsAll(changes.keySet()), "自定义操作返回了未授权参数");
-        var values = new LinkedHashMap<>(record.values());
         changes.forEach((name, value) -> {
             var field = fields.get(command.bindings().get(name));
             check(!locked.contains(field.id()), "自定义操作不能改写下推保护字段：" + field.name());
@@ -157,23 +219,10 @@ final class BillActions {
             check(rules == null || !BillRowRules.matches(head, record.values(), rules.readOnlyWhen())
                     && (rules.visibleWhen() == null || BillRowRules.matches(head, record.values(), rules.visibleWhen())), "操作目标当前不可编辑：" + field.name());
             check(value == null || BillValues.valid(field, value), "自定义操作返回字段类型或长度不正确：" + field.name());
-            values.put(field.key(), value);
-        });
-        var rows = new LinkedHashMap<String, List<BillSaveForm.Row>>();
-        // 内部命令也走统一保存路径，只把授权字段当作输入，受限值由保存器按持锁原行恢复。
-        for (var section : access.model().entities()) {
-            var protectedKeys = section.fields().stream().filter(field -> !access.fields().writable(field.id())).map(Field::key).toList();
-            if ("head".equals(section.key())) {
-                values.keySet().removeAll(protectedKeys);
-            } else {
-                rows.put(section.key(), record.entries().get(section.key()).stream().map(row -> {
-                    var input = new LinkedHashMap<>(row.values());
-                    input.keySet().removeAll(protectedKeys);
-                    return new BillSaveForm.Row(row.id(), input);
-                }).toList());
+            if (!java.util.Objects.equals(values.put(field.key(), value), value)) {
+                log.add(new Change(head.name(), null, null, field.name(), value, false));
             }
-        }
-        return new BillSaveForm(access.model().objectKey(), access.version(), access.orgId(), record.id(), record.version(), record.bizDate(), values, rows);
+        });
     }
 
     /** 内置处理器只整理已绑定文本，便于没有安装可选领域的环境直接使用。 */
@@ -181,6 +230,11 @@ final class BillActions {
         @Override
         public Definition definition() {
             return new Definition("normalizeText.v1", "整理文本空白", List.of(new BillOperationPlugin.Parameter("text", "文本字段", List.of("TEXT"))), Set.of("text"));
+        }
+
+        @Override
+        public boolean supportsPreparation() {
+            return true;
         }
 
         @Override

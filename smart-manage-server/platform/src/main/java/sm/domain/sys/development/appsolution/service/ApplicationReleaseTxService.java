@@ -35,6 +35,7 @@ class ApplicationReleaseTxService {
     private final BillDelivery bills;
     private final ConversionDelivery rules;
     private final ReportDelivery reports;
+    private final sm.domain.sys.development.billprint.contract.PrintDelivery prints;
     private final DirectoryCatalog directories;
     private final DirectoryWriter writer;
     private final ReleaseGroups groups;
@@ -150,6 +151,14 @@ class ApplicationReleaseTxService {
                 reports.install(page);
             } else {
                 reports.publishDraft(page);
+            }
+        }
+        for (var template : batch.templates()) {
+            attempt.writing("发布打印模板 " + template.definition().key());
+            if (copy) {
+                prints.install(template);
+            } else {
+                prints.publishDraft(template);
             }
         }
         if (batch.home() != null) {

@@ -2,7 +2,15 @@ import { Button, Input, Select, Space, Switch } from 'antd';
 import type { BillButtonCommand, BillDefinition } from '../billRuntime/types';
 import { fieldOptions } from './designOptions';
 import { commandNames } from '../billRuntime/commandModel';
-import { commandWritable, iconLabels, positionNames, positionsOf } from './commands';
+import ActionServices from './ActionServices';
+import {
+  commandFields,
+  commandWritable,
+  iconLabels,
+  positionNames,
+  positionsOf,
+  remainingPlanKey,
+} from './commands';
 import FieldConditions from './FieldConditions';
 import { designId } from './model';
 import Property from './Property';
@@ -25,7 +33,12 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
       ? !definition.masterData
       : key === 'validate' || definition.operations.includes(key),
   );
-  const handlers = catalog.commands ?? [];
+  const handlers = (catalog.commands ?? []).filter(
+    (entry) =>
+      entry.events.includes('command.execute') &&
+      (entry.key !== remainingPlanKey ||
+        definition.entities.some((entity) => entity.parentEntryId && entity.quantityFieldId)),
+  );
   function add() {
     const custom = !definition.masterData && handlers.length > 0;
     const operation = custom ? 'custom' : 'save';
@@ -44,7 +57,7 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
   return (
     <>
       <div className="sm-bd-note">
-        标准操作沿用原有权限。自定义操作需要单独授权，仅对已保存的暂存单据生效。发布后不能更换同一编码的处理器或参数。
+        标准操作沿用原有权限。自定义操作需要单独授权，仅对已保存的暂存单据生效。发布后变更处理器、参数、服务步骤、批量方式或反馈需使用新编码。
       </div>
       {commands.map((item, index) => {
         function update(patch: Partial<BillButtonCommand>) {
@@ -113,6 +126,9 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
                     handler: operation === 'custom' ? handlers[0]?.key : undefined,
                     bindings: operation === 'custom' ? {} : undefined,
                     enabledWhen: undefined,
+                    steps: undefined,
+                    batchMode: undefined,
+                    notifyAfterCommit: undefined,
                   })
                 }
               />
@@ -143,7 +159,12 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
                   value,
                   label: positionNames[value],
                 }))}
-                onChange={(positions) => update({ positions })}
+                onChange={(positions) =>
+                  update({
+                    positions,
+                    batchMode: positions.includes('list') ? item.batchMode : undefined,
+                  })
+                }
               />
             </Property>
             <Property title="图标">
@@ -172,12 +193,12 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
                       value: entry.key,
                       label: entry.name + ' · ' + entry.key,
                     }))}
-                    onChange={(key) => update({ handler: key, bindings: {} })}
+                    onChange={(key) => update({ handler: key, bindings: {}, steps: undefined })}
                   />
                 </Property>
                 {handler?.parameters.map((parameter) => {
                   const writable = handler.writable.includes(parameter.key);
-                  const candidates = (definition.entities[0]?.fields ?? []).filter(
+                  const candidates = commandFields(definition, item, parameter.key).filter(
                     (field) =>
                       parameter.types.includes(field.type) &&
                       (!writable || commandWritable(definition, field)),
@@ -189,17 +210,32 @@ export default function CommandSettings({ definition, catalog, onChange, focusId
                     >
                       <Select
                         aria-label={parameter.name}
-                        placeholder="选择单头字段"
+                        placeholder={
+                          item.handler === remainingPlanKey ? '选择分录字段' : '选择单头字段'
+                        }
                         showSearch={{ optionFilterProp: 'label' }}
                         options={fieldOptions(candidates)}
                         value={item.bindings?.[parameter.key]}
                         onChange={(field) =>
-                          update({ bindings: { ...item.bindings, [parameter.key]: field } })
+                          update({
+                            bindings:
+                              item.handler === remainingPlanKey && parameter.key === 'quantity'
+                                ? { quantity: field }
+                                : item.handler === remainingPlanKey && parameter.key === 'allocated'
+                                  ? { quantity: item.bindings?.quantity ?? '', allocated: field }
+                                  : { ...item.bindings, [parameter.key]: field },
+                          })
                         }
                       />
                     </Property>
                   );
                 })}
+                <ActionServices
+                  definition={definition}
+                  command={item}
+                  catalog={catalog}
+                  update={update}
+                />
               </>
             )}
           </div>

@@ -61,7 +61,13 @@ public record BillDefinitionForm(
             @Schema(description = "实体业务键，首项为head") String key,
             @Schema(description = "实体名称") String name,
             @Schema(description = "物理表名，仅设计端可见") String tableName,
-            @Schema(description = "当前实体字段列表") List<Field> fields) {
+            @Schema(description = "当前实体字段列表") List<Field> fields,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "所属父分录稳定标识") String parentEntryId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "按父行核对数量的父字段标识") String parentQuantityFieldId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "提交时按所属父行求和的子字段标识") String quantityFieldId) {
+        public Section(String id, String key, String name, String tableName, List<Field> fields) {
+            this(id, key, name, tableName, fields, null, null, null);
+        }
 
     }
 

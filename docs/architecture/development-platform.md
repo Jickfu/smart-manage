@@ -23,11 +23,12 @@
 
 | 场景 | 数据来源与执行边界 |
 | --- | --- |
-| 查询、展示与带入 | [业务对象引用](../platform/development/bill-design.md#配置业务对象引用)按目标公开属性和权限读取。单选属性按当前授权值展示和筛选，带入本单字段的值随本单保存。单头和同行依赖统一检查，具体见[过滤来源和字段携带](../platform/development/bill-design.md#过滤来源和字段携带)。跨对象访问通过提供方契约完成 |
-| 界面与写入扩展 | 编辑、列表插件分别响应页面事件。[业务规则](../platform/development/bill-design.md#业务规则)与[函数](../platform/development/formula.md)表达计算和校验，操作服务插件由服务端宿主调用。界面事件不能替代写入校验 |
-| 生成下游单据 | [单据转换](../platform/development/bill-conversion.md)以两端对象的公开契约编译映射。试算只准备候选。正式下推由目标提供方建单，同一事务记录关联及适用的反写。手工转换、流程服务和累计反写各自核对支持范围 |
+| 查询、展示与带入 | [业务对象引用](../platform/development/bill-design.md#配置业务对象引用)按目标公开属性和权限读取。单选属性按当前授权值展示和筛选，带入本单字段的值随本单保存。单头、父行和同行依赖统一检查，具体见[过滤来源和字段携带](../platform/development/bill-design.md#过滤来源和字段携带)。跨对象访问通过提供方契约完成 |
+| 界面与写入扩展 | 编辑、列表插件分别响应页面事件。[业务规则](../platform/development/bill-design.md#业务规则)与[函数](../platform/development/formula.md)表达计算和校验，[操作服务](../platform/development/bill-actions.md)由服务端在对应事务内执行，批量命令声明逐单或整组提交。界面事件不能替代写入校验 |
+| 生成下游单据 | [单据转换](../platform/development/bill-conversion.md)以两端对象的公开契约编译映射。试算只准备候选。正式下推由目标提供方建单或追加到指定草稿，同一事务记录关联及适用的反写。分组时保留每笔来源和分配量，额度按规则与源行分别计算。手工转换、流程服务和累计反写各自核对支持范围 |
 | 审批与自动节点 | [工作流自动下推](../platform/development/bill-conversion.md#工作流自动下推)按审批轮次和流程绑定的规则版本执行。原申请人在原组织的当前权限、幂等回执和业务结果由服务端核对 |
-| 统计与首页 | [报表](../platform/development/report.md)绑定设计单据版本，数据读取受源单权限和报表查询权共同约束。首页卡片复用报表 |
+| 统计与首页 | [报表](../platform/development/report.md)绑定来源版本，单头统计按单据去重。明细按指定实体行或分配记录统计，代码单据由提供方显式开放批量读取。源单权限和报表查询权共同生效。首页卡片复用统计报表 |
+| 导出与打印 | [打印模板](../platform/development/bill-print.md)独立发布，按版本绑定设计单据或报表。报表输出与查询使用同一统计口径。服务端生成制品，领取时复核授权和数据快照 |
 
 ## 复用与交付的选择
 
@@ -42,6 +43,7 @@
 
 ## 业务样板
 
-- [采购申请](../../smart-manage-server/domains/demo/docs/procurement/purchase-requisition.md)展示强类型主从单据及行关联，[请假申请](../../smart-manage-server/domains/demo/docs/office/leave.md)展示代码单据与审批的接入。
+- [采购申请](../../smart-manage-server/domains/demo/docs/procurement/purchase-requisition.md)展示强类型主从单据。[采购业务链](../../smart-manage-server/domains/demo/docs/procurement/purchase-chain.md)串联多来源分配、交货计划、订单审批、分批入库、执行报表与打印。
+- [请假申请](../../smart-manage-server/domains/demo/docs/office/leave.md)展示代码单据与审批的接入。
 - [差旅](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)展示资料引用、出差申请下推生成报销草稿及方案升级。
 - [设备维修](../../smart-manage-server/domains/demo/docs/repair/repair.md)展示从空应用配置设备、报修、生成维修工单、费用统计及投用检查。单项设计文件用于自主搭建，同源两版完整方案用于首装、审批切换与升级。需要独立演进时先复制应用。

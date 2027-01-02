@@ -69,6 +69,9 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
                 }
                 changes.add(step(entity, null, "CREATE_TABLE", null, name, "创建表 " + name + "（" + entity.name() + "）"));
             } else {
+                if (!Objects.equals(old.parentEntryId(), entity.parentEntryId())) {
+                    throw conflict("已发布分录不能更换父实体，请新增分录：" + entity.name());
+                }
                 upgrade(installed, name, old, entity, changes);
                 if (isHead(entity) && installed.workflowEnabled() != next.workflowEnabled()) {
                     changes.add(step(entity, null, "APPROVAL", statusDescription(installed), statusDescription(next), (next.workflowEnabled() ? "启用" : "关闭") + "提交审批 " + name));

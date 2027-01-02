@@ -16,11 +16,12 @@ import sm.domain.sys.development.report.contract.ReportDefinition;
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 
 /** 清单中只保存来源版本和身份。所有本地版本、部署依赖、受管关系都由目标端重新核准。 */
-record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, String digest, Map<String, ReportDefinition> reports, HomeLayout home) {
+record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, String digest, Map<String, ReportDefinition> reports, HomeLayout home, Map<String, sm.domain.sys.development.billprint.contract.PrintTemplate> prints) {
     static final String BILL = "BILL";
     static final String RULE = "RULE";
     static final String FLOW = "FLOW";
     static final String REPORT = "REPORT";
+    static final String PRINT = "PRINT";
     static final String HOME = "HOME";
     // 代码资料目前只提供普通只读投影，分组依赖和树形结构由设计资料发布器维护。
     private static final Pattern SOURCE = Pattern.compile(
@@ -28,7 +29,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
     /** 旧目录只认识单据列表。即使没有报表成员，只要入口指向报表也必须使用新格式。 */
     static boolean requiresReportFormat(List<Member> members, SolutionDirectory directory) {
-        return members.stream().anyMatch(member -> REPORT.equals(member.kind()) || HOME.equals(member.kind()))
+        return members.stream().anyMatch(member -> REPORT.equals(member.kind()) || PRINT.equals(member.kind()) || HOME.equals(member.kind()))
                 || directory != null && !directory.reportKeys().isEmpty();
     }
 
@@ -39,6 +40,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             }
             return switch (kind) {
                 case BILL -> referenceSources.values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches());
+                case REPORT -> schemaVersion == 2 && referenceSources.size() == 1 && referenceSources.containsValue("CODE");
                 case RULE -> referenceSources.size() == 1 && referenceSources.values().stream()
                         .allMatch(source -> source != null && source.matches("CODE:(HEAD|ROWS):[A-Z_,]{1,128}"));
                 default -> false;
@@ -60,6 +62,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
                 case RULE -> "conversions/" + key + ".json";
                 case FLOW -> "flows/" + SolutionArchive.hash(key) + ".json";
                 case REPORT -> "reports/" + key + ".json";
+                case PRINT -> "prints/" + key + ".json";
                 case HOME -> "home.json";
                 default -> throw new IllegalArgumentException("无效的方案成员类型");
             };
@@ -85,7 +88,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
         Selection selection() {
             return new Selection(ofKind(BILL).stream().map(Member::key).toList(), ofKind(RULE).stream().map(Member::key).toList(),
                     ofKind(FLOW).stream().map(item -> new SolutionFlowForm(item.key(), item.version())).toList(),
-                    ofKind(REPORT).stream().map(Member::key).toList());
+                    ofKind(REPORT).stream().map(Member::key).toList(), ofKind(PRINT).stream().map(Member::key).toList());
         }
 
         void verify() {
@@ -100,8 +103,10 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             for (var item : members) {
                 check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
-                check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 9)
-                        || (RULE.equals(item.kind()) || FLOW.equals(item.kind()) || REPORT.equals(item.kind()) || HOME.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
+                check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 11)
+                        || REPORT.equals(item.kind()) && (item.schemaVersion() == 1 || item.schemaVersion() == 2)
+                        || RULE.equals(item.kind()) && (item.schemaVersion() == 1 || item.schemaVersion() == 2)
+                        || (FLOW.equals(item.kind()) || HOME.equals(item.kind()) || PRINT.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
                 check(item.validReferences(), "成员引用来源无效");
             }
             check(formatVersion >= 3 || (formatVersion == 2) == hasFlows(), "方案格式与流程成员不匹配");
@@ -124,6 +129,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
     ConversionDelivery.Resource rule(Member member) {
         var body = definition(member);
+        check(member.schemaVersion() == (body.path("grouping").isObject() ? 2 : 1), "分组设置与规则格式号不符");
         var source = endpoint(body.path("source"), member);
         var target = endpoint(body.path("target"), member);
         var codeKey = member.referenceSources().keySet().stream().findFirst().orElse(null);

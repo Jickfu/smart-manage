@@ -46,9 +46,9 @@ class BillExchangeRecords {
                 continue;
             }
             var name = table(model, entity);
-            String sql = "SELECT parent_id,id" + columns(name, fields) + " FROM " + name + " WHERE parent_id = ANY(?) ORDER BY parent_id, sort LIMIT ?";
+            String sql = "SELECT parent_id,id" + BillTableFields.parentColumn(entity) + columns(name, fields) + " FROM " + name + " WHERE parent_id = ANY(?) ORDER BY parent_id, sort LIMIT ?";
             var rows = jdbc.query(sql, (row, index) -> Map.entry(row.getLong("parent_id"),
-                    new BillRecordVO.Row(row.getLong("id"), BillTableFields.read(row, fields))), new SqlArrayValue("int8", ids.toArray()), remaining + 1);
+                    new BillRecordVO.Row(row.getLong("id"), BillTableFields.read(row, fields), Map.of(), BillTableFields.parentRowId(entity, row))), new SqlArrayValue("int8", ids.toArray()), remaining + 1);
             remaining -= rows.size();
             check(remaining >= 0, "导出分录过多，请缩小查询范围");
             for (var entry : rows) {
@@ -61,7 +61,7 @@ class BillExchangeRecords {
             var record = records.get(id);
             var header = new BillPage.Item(id, record.version(), record.number(), record.bizDate(), record.billStatus());
             var entries = new LinkedHashMap<String, List<BillDocument.Row>>();
-            record.entries().forEach((key, rows) -> entries.put(key, rows.stream().map(row -> new BillDocument.Row(row.id(), names.data(key, row.values()))).toList()));
+            record.entries().forEach((key, rows) -> entries.put(key, rows.stream().map(row -> new BillDocument.Row(row.id(), names.data(key, row.values()), row.parentRowId())).toList()));
             var document = new BillDocument(header, names.data("head", record.values()), entries);
             results.add(new BillExchangeGateway.Record(document, record.enabled(), record.parentId() == null ? null : parents.get(record.parentId())));
         }

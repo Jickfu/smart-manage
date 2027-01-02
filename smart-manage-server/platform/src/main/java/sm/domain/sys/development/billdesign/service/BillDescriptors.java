@@ -33,7 +33,7 @@ final class BillDescriptors {
                     published, List.of(), MASTER_OPERATIONS, model.masterData());
         }
         var entries = sections.stream().skip(1)
-                .map(section -> new BillDescriptor.Entry(section.id(), section.key(), section.name(), fields(model, section, Set.of(), null))).toList();
+                .map(section -> new BillDescriptor.Entry(section.id(), section.key(), section.name(), fields(model, section, Set.of(), null), section.parentEntryId(), section.parentQuantityFieldId(), section.quantityFieldId())).toList();
         // 发布校验要求保留保存操作。提交、删除仍是页面命令，不自动开放为跨单据操作。
         return new BillDescriptor(model.objectKey(), model.name(), version, "METADATA",
                 fields(model, sections.getFirst(), BillAccumulators.eligible(model), BillDataPolicies.owner(model)), entries, operations(model.workflowEnabled()));

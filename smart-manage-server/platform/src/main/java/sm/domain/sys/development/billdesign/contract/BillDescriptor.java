@@ -36,7 +36,17 @@ public record BillDescriptor(String objectKey, String name, int version, String 
         return masterData == null && (entries.isEmpty() || "METADATA".equals(definitionSource) || operations.contains(Operation.ROW_RECEIPT));
     }
 
-    public record Entry(String id, String key, String name, List<Field> fields) {
+    public record Entry(String id, String key, String name, List<Field> fields, @JsonInclude(JsonInclude.Include.NON_NULL) String parentEntryId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String parentQuantityFieldId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String quantityFieldId) {
+        public Entry(String id, String key, String name, List<Field> fields, String parentEntryId) {
+            this(id, key, name, fields, parentEntryId, null, null);
+        }
+
+        public Entry(String id, String key, String name, List<Field> fields) {
+            this(id, key, name, fields, null);
+        }
+
         public Entry {
             fields = List.copyOf(fields);
         }

@@ -7,7 +7,32 @@ export interface ReportField {
   scale: number;
 }
 
+export type ReportColumn = Omit<ReportField, 'type'> & { type: string };
+export type ReportEntry = {
+  id: string | null;
+  name: string;
+  parentEntryId?: string | null;
+  parentQuantityFieldId?: string | null;
+  quantityFieldId?: string | null;
+  fields: ReportColumn[];
+};
+export type ReportRule = { number: string; entryId: string; fieldId: string };
+export interface LineReport {
+  mode: 'DETAIL' | 'PROGRESS' | 'ALLOCATION';
+  entryId: string;
+  columns: string[];
+  unitFieldId?: string;
+  ruleNumber?: string;
+  measuredEntryId?: string;
+  measureFieldId?: string;
+  sortFieldId?: string;
+  descending: boolean;
+  drill: boolean;
+}
 export interface ReportSource {
+  code?: boolean;
+  entries?: ReportEntry[];
+  rules?: ReportRule[];
   objectKey: string;
   name: string;
   version: number;
@@ -21,6 +46,7 @@ export interface ReportCatalog {
 }
 
 export interface ReportDefinition {
+  lines?: LineReport;
   reportKey: string;
   name: string;
   objectKey: string;
@@ -57,6 +83,9 @@ export type SaveReport = Pick<ReportDesign, 'definition'> &
 export type HomeDesign = Design<HomeLayout>;
 
 export interface ReportFilter {
+  terms?: Record<string, string>;
+  keyword?: string;
+  progress?: 'OPEN' | 'DONE';
   startDate?: string;
   endDate?: string;
   status?: ReportStatus;
@@ -72,7 +101,20 @@ export interface ReportGroup {
   total?: string | null;
 }
 
+export type ReportLineRow = {
+  billId: string;
+  lineId: string;
+  group: string;
+  unit: string;
+  cells: Record<string, string | null>;
+};
 export interface ReportResult {
+  queriedAt?: string;
+  table?: {
+    columns: { id: string; title: string; numeric: boolean }[];
+    rows: ReportLineRow[];
+    subtotals: { unit: string; count: number; totals: Record<string, string | null> }[];
+  };
   definition: ReportDefinition;
   version: number;
   startDate: string;

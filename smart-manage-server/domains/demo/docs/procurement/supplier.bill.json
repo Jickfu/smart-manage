@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 3,
+  "definition": {
+    "objectKey": "demo.procurement.supplier",
+    "name": "供应商",
+    "entities": [
+      {
+        "id": "supplierHead",
+        "key": "head",
+        "name": "基本资料",
+        "tableName": "t_demo_purchase_supplier",
+        "fields": [
+          {
+            "id": "supplierName",
+            "key": "name",
+            "name": "供应商名称",
+            "type": "TEXT",
+            "column": "name",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "shortName",
+            "key": "shortName",
+            "name": "简称",
+            "type": "TEXT",
+            "column": "short_name",
+            "maxLength": 100
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basePanel",
+          "type": "FieldPanel",
+          "title": "基本资料",
+          "maxColumns": 4,
+          "children": [
+            {
+              "type": "Field",
+              "id": "edit_supplierName",
+              "fieldId": "supplierName"
+            },
+            {
+              "type": "Field",
+              "id": "edit_shortName",
+              "fieldId": "shortName"
+            }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "supplierName",
+      "shortName"
+    ],
+    "operations": [
+      "save",
+      "enable",
+      "disable"
+    ],
+    "plugins": [],
+    "masterData": {
+      "structure": "FLAT",
+      "scope": "ORGANIZATION",
+      "lookupFields": [
+        "shortName"
+      ]
+    }
+  }
+}

@@ -45,6 +45,14 @@ final class BillTableFields {
         return "public." + name;
     }
 
+    static String parentColumn(Section entity) {
+        return entity.parentEntryId() == null ? "" : ", parent_row_id";
+    }
+
+    static Long parentRowId(Section entity, ResultSet result) throws SQLException {
+        return entity.parentEntryId() == null ? null : result.getLong("parent_row_id");
+    }
+
     static String column(Field field) {
         String column = field.column();
         if (column == null || !IDENTIFIER.matcher(column).matches() || RESERVED.contains(column)) {

@@ -49,7 +49,9 @@ public record BillRuntimeVO(
             @Schema(description = "标准操作或 custom") String operation,
             @Schema(description = "显示位置") List<String> positions,
             @Schema(description = "图标键") String icon,
-            @Schema(description = "操作可用条件") BillFieldRules.Condition enabledWhen) {
+            @Schema(description = "操作可用条件") BillFieldRules.Condition enabledWhen,
+            @Schema(description = "批量提交方式") String batchMode,
+            @Schema(description = "执行前展示服务变更") Boolean preview) {
 
     }
 
@@ -58,7 +60,13 @@ public record BillRuntimeVO(
             @Schema(description = "实体标识") String id,
             @Schema(description = "实体键") String key,
             @Schema(description = "实体名") String name,
-            @Schema(description = "业务字段") List<Field> fields) {
+            @Schema(description = "业务字段") List<Field> fields,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "所属父分录稳定标识") String parentEntryId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "按父行核对数量的父字段标识") String parentQuantityFieldId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "提交时按所属父行求和的子字段标识") String quantityFieldId) {
+        public Section(String id, String key, String name, List<Field> fields) {
+            this(id, key, name, fields, null, null, null);
+        }
     }
 
     @Schema(description = "表单字段")

@@ -63,7 +63,7 @@ export default function WritebackSettings({
   const { allowRepeat = false, writebacks = [] } = value;
   const confirm = useOperationConfirm();
   function changeRepeat(checked: boolean) {
-    if (checked || !value.entries.some(controlsQuantity)) {
+    if (checked || value.grouping || !value.entries.some(controlsQuantity)) {
       onChange({ ...value, allowRepeat: checked });
       return;
     }

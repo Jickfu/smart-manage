@@ -35,6 +35,10 @@ public class BillPushEntity {
      */
     private Long workflowInstanceId;
     /**
+     * 多单下推目标组ID
+     */
+    private Long batchGroupId;
+    /**
      * 转换规则ID
      */
     private Long ruleId;

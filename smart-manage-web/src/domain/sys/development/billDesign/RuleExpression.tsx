@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { Button, Flex, Input, Select, Typography } from 'antd';
 import type { RuleValue as Expression } from '../billRuntime/businessRules';
-import { bindRuleExpression, sourceFields, type RuleColumn } from './ruleOptions';
+import {
+  bindRuleExpression,
+  ruleCanAggregate,
+  ruleCanRead,
+  sourceFields,
+  type RuleColumn,
+} from './ruleOptions';
 import type { BillField } from '../billRuntime/types';
 import FunctionPicker from '../formula/FunctionPicker';
 import {
@@ -40,7 +46,7 @@ function expressionFields(columns: RuleColumn[], target: RuleColumn, aggregate =
     columns.filter(
       ({ entity, field }) =>
         field.id !== target.field.id &&
-        (aggregate ? entity.key !== 'head' : entity.key === 'head' || target.entity === entity),
+        (aggregate ? ruleCanAggregate(target.entity, entity) : ruleCanRead(target.entity, entity)),
     ),
   );
 }
@@ -130,13 +136,11 @@ export default function RuleExpression({
         />
       </Flex>
     );
-  const head = target.entity.key === 'head';
   const items = (Object.keys(kinds) as Expression['kind'][]).filter((kind) => {
     if (kind === 'FUNCTION') return depth < 6;
     if (kind === 'FIELD' || kind === 'LITERAL') return true;
     return (
-      head &&
-      columns.some((item) => item.entity.key !== 'head') &&
+      columns.some((item) => ruleCanAggregate(target.entity, item.entity)) &&
       (kind === 'FIRST' || (kind === 'SUM' ? numeric.includes(type) : type === 'INTEGER'))
     );
   });

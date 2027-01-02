@@ -21,6 +21,8 @@ export interface DrawOption {
   number: string;
   sourceKey: string;
   sourceName: string;
+  grouped?: boolean;
+  append?: boolean;
 }
 
 export type DrawRule = DrawTarget & Pick<DrawOption, 'ruleId' | 'publishedVersion'>;
@@ -68,6 +70,12 @@ export interface PushOption {
   allowRepeat: boolean;
   hasWriteback: boolean;
   quantityEntries?: QuantityEntry[];
+  distribution?: {
+    append: boolean;
+    merge: boolean;
+    targetVersion: number;
+    parameters: DistributionParameter[];
+  };
 }
 
 export interface PushCommand extends PushSource {
@@ -90,6 +98,7 @@ export interface PushResult extends RelatedBill {
 }
 
 export interface BillRelation extends RelatedBill {
+  relationId: string;
   direction: 'UPSTREAM' | 'DOWNSTREAM';
   deleted: boolean;
   ruleName: string;
@@ -104,4 +113,49 @@ export interface BillRelation extends RelatedBill {
     originalQuantity?: string | null;
     deleted: boolean;
   }[];
+}
+
+export interface DistributionParameter {
+  fieldId: string;
+  name: string;
+  scope: string;
+  type: string;
+}
+export interface AllocationSource {
+  bizDate?: string;
+  id: string;
+  number: string;
+  version: number;
+}
+export interface BatchCommand {
+  objectKey: string;
+  expectedOrgId: string;
+  ruleId: string;
+  publishedVersion: number;
+  businessDate: string;
+  requestId: string;
+  targetId?: string;
+  targetVersion?: number;
+  parts: Array<{
+    id: string;
+    version: number;
+    rowId: string;
+    quantity: string;
+    parameters: Record<string, string>;
+    mergeRowId?: string;
+  }>;
+  confirmation?: string;
+}
+export interface BatchResult {
+  confirmation?: string;
+  groups: Array<{
+    businessDate: string;
+    preview: {
+      head: import('../types').CandidateData;
+      entries: Record<string, import('../types').CandidateData[]>;
+    };
+    allocations: number[][];
+  }>;
+  receipts: PushResult[];
+  unavailableCount: number;
 }

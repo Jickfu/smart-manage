@@ -1,0 +1,36 @@
+{
+  "id": null,
+  "version": null,
+  "definition": {
+    "reportKey": "demo.procurement.order_progress",
+    "name": "订单履行",
+    "objectKey": "demo.procurement.purchase_order",
+    "sourceVersion": 1,
+    "fieldId": "item_quantity",
+    "fieldType": "DECIMAL",
+    "scale": 6,
+    "unit": null,
+    "grouping": "MONTH",
+    "statuses": [
+      "C"
+    ],
+    "period": "YEAR",
+    "lines": {
+      "mode": "PROGRESS",
+      "entryId": "purchaseItems",
+      "columns": [
+        "item_materialName",
+        "item_quantity",
+        "item_unit"
+      ],
+      "unitFieldId": "item_unit",
+      "ruleNumber": "createPurchaseReceipt",
+      "measuredEntryId": "deliverySchedules",
+      "measureFieldId": "schedule_quantity",
+      "sortFieldId": "item_materialName",
+      "descending": false,
+      "drill": true
+    }
+  },
+  "workspaceGroupId": null
+}

@@ -19,6 +19,7 @@ import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -54,7 +55,7 @@ class SolutionWorkflowTests {
     private final JsonMapper json = JsonMapper.builder().build();
     private final SolutionArchive archive = new SolutionArchive(json);
     private final DirectoryInstallation directories = mock(DirectoryInstallation.class);
-    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), directories, mock(ReportDelivery.class));
+    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), directories, mock(ReportDelivery.class), mock(PrintDelivery.class));
 
     private AppSolutionEntity solution() {
         var entity = new AppSolutionEntity();
@@ -200,7 +201,7 @@ class SolutionWorkflowTests {
         var bundle = localNumberPackage(false, false);
         var catalog = mock(DirectoryCatalog.class);
         var installation = new DirectoryInstallation(catalog, mock(DirectoryLedger.class), json);
-        var resourcePlanner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), installation, mock(ReportDelivery.class));
+        var resourcePlanner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), installation, mock(ReportDelivery.class), mock(PrintDelivery.class));
         when(catalog.target(bundle.manifest().application(), false)).thenReturn(
                 new DirectoryCatalog.Target(1, 42L, 0, true, null, null),
                 new DirectoryCatalog.Target(1, 42L, 1, false, null, null));

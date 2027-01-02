@@ -113,9 +113,7 @@ class PushQuantities {
         for (var item : input) {
             check(item != null && item.sourceEntryId() != null && !item.sourceEntryId().isBlank() && item.sourceRowId() > 0, "请核对选择的源行");
             var value = item.quantity();
-            check(value != null && value.length() <= 64 && DECIMAL.matcher(value).matches(), "请按十进制填写本次数量");
-            var amount = new BigDecimal(value).stripTrailingZeros();
-            check(amount.signum() > 0, "本次数量必须大于零");
+            var amount = amount(value);
             var rows = selected.computeIfAbsent(item.sourceEntryId(), ignored -> new LinkedHashMap<>());
             check(rows.putIfAbsent(item.sourceRowId(), amount) == null, "同一源行不能重复选择");
         }
@@ -159,5 +157,12 @@ class PushQuantities {
         }
         check(groups.isEmpty() || !selected.isEmpty(), "当前规则没有剩余可推数量");
         return selected;
+    }
+
+    static BigDecimal amount(String value) {
+        check(value != null && value.length() <= 64 && DECIMAL.matcher(value).matches(), "请按十进制填写本次数量");
+        var amount = new BigDecimal(value).stripTrailingZeros();
+        check(amount.signum() > 0, "本次数量必须大于零");
+        return amount;
     }
 }

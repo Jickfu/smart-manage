@@ -217,6 +217,7 @@ class BillPlugins {
             long elapsed = System.nanoTime() - start;
             if (!preparing) {
                 activity.record(new PluginActivity.Host(definition.objectKey(), access.version()), binding.id(), elapsed, succeeded);
+                BillExecution.phase(event, plugin.implementationVersion() == null ? plugin.key() : plugin.key() + "@" + plugin.implementationVersion(), binding.id(), elapsed, succeeded);
             }
             log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), access.version(), event, binding.id(), succeeded, elapsed / 1000);
         }

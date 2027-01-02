@@ -1,11 +1,19 @@
 import { evaluateFormula } from '../formula/evaluate';
-import { initialReferenceValue, isEmpty, rawValue, referenceProperties } from './billValues';
+import {
+  belongs,
+  initialReferenceValue,
+  isEmpty,
+  rawValue,
+  referenceProperties,
+} from './billValues';
 import type { BillRule, RuleTest, RuleValue } from './businessRules';
 import { compareField, equalFieldValues, sumValues } from './fieldRules';
-import type { BillEntity, BillField } from './types';
+import type { BillEntity, BillField, BillRow } from './types';
 
 export type Values = Record<string, unknown>;
-export type Row = { id?: string; values: Values };
+export type Row = Pick<BillRow, 'id' | 'clientKey' | 'parentRowId' | 'parentRowKey'> & {
+  values: Values;
+};
 export type Store = { values: Values; entries: Record<string, Row[]> };
 type Columns = Map<string, { field: BillField; entity: BillEntity }>;
 
@@ -16,11 +24,27 @@ type Columns = Map<string, { field: BillField; entity: BillEntity }>;
 export function ruleEvaluation(columns: Columns, steps: Map<string, BillRule[]>, store: Store) {
   const results = new Map<Values, Map<string, unknown>>();
 
+  const entities = new Map(
+    Array.from(columns.values(), ({ entity }) => [entity.id, entity] as const),
+  );
+  const links = Array.from(entities.values()).filter((entity) => entity.parentEntryId);
+  // 表单值对象只用于定位当前行，父子之间只通过持久化 ID 或本次新增行键匹配。
+  function sourceValues(entity: BillEntity, values: Values) {
+    if (entity.key === 'head') return store.values;
+    for (const child of links) {
+      if (child.parentEntryId !== entity.id) continue;
+      const row = store.entries[child.key]?.find((item) => item.values === values);
+      if (row) return store.entries[entity.key]?.find((parent) => belongs(row, parent))?.values;
+    }
+    return values;
+  }
+
   function read(id: string, row: Values, property?: string | null): unknown {
     const column = columns.get(id);
     if (!column || column.field.access === 'HIDDEN') return;
     const { field, entity } = column;
-    const values = entity.key === 'head' ? store.values : row;
+    const values = sourceValues(entity, row);
+    if (!values) return;
     const input = values[field.key];
     if (property) {
       const selected = initialReferenceValue(input, property);
@@ -103,7 +127,13 @@ export function ruleEvaluation(columns: Columns, steps: Map<string, BillRule[]>,
     const source = columns.get(value.fieldId ?? '');
     if (!source) return;
     if (value.kind === 'FIELD') return read(source.field.id, row, value.property);
-    const rows = store.entries[source.entity.key] ?? [];
+    let rows = store.entries[source.entity.key] ?? [];
+    if (source.entity.parentEntryId && row !== store.values) {
+      const parent = entities.get(source.entity.parentEntryId);
+      const owner = parent && store.entries[parent.key]?.find((item) => item.values === row);
+      if (!owner) return;
+      rows = rows.filter((item) => belongs(item, owner));
+    }
     if (value.kind === 'COUNT') return String(rows.length);
     if (value.kind === 'FIRST') return rows[0] ? read(source.field.id, rows[0].values) : null;
     const numbers = rows.map((item) => read(source.field.id, item.values));

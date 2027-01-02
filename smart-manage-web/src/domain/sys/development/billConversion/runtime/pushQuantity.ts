@@ -4,7 +4,7 @@ import type { PushQuantity, QuantityEntry, QuantityRow } from './types';
 export type Quantities = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 /** 仅移除末尾小数零，输入、剩余量和提交参数全程按十进制文本处理。 */
-function normalize(text: string) {
+export function normalizeQuantity(text: string) {
   return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
 }
 
@@ -13,7 +13,7 @@ export function hasRemaining(row: QuantityRow) {
 }
 
 export function quantityIssue(entry: QuantityEntry, row: QuantityRow, text: string) {
-  const value = normalize(text);
+  const value = normalizeQuantity(text);
   if (!/^(0|[1-9]\d*)(\.\d+)?$/.test(value) || value === '0') return '本次数量须大于零';
   const [whole = '', fraction] = value.split('.');
   if ((fraction?.length ?? 0) > entry.scale) return '本次数量最多保留 ' + entry.scale + ' 位小数';
@@ -38,7 +38,7 @@ export function selectedQuantities(entries: QuantityEntry[], selection: Quantiti
       rows.push({
         sourceEntryId: entry.sourceEntryId,
         sourceRowId: row.id,
-        quantity: normalize(text),
+        quantity: normalizeQuantity(text),
       });
     }
   }

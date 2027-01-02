@@ -1,6 +1,8 @@
 import request from '@/api/request';
 import type { PageData, PageForm, Result } from '@/types/api';
 import type {
+  BatchCommand,
+  BatchResult,
   BillIdentity,
   BillRelation,
   DrawOption,
@@ -26,6 +28,14 @@ export const billPushApi = {
     post<Pick<PageData<DrawSource>, 'total' | 'records'>>('drawSources', params),
   options: (params: PushSource, signal: AbortSignal) =>
     post<PushOption[]>('options', params, signal),
+  batch: (params: BatchCommand) => post<BatchResult>('batch', params),
+  reallocate: (
+    params: BillIdentity & {
+      version: number;
+      rowId: string;
+      shares: Array<{ relationId: string; quantity: string }>;
+    },
+  ) => post<boolean>('reallocate', params),
   execute: (params: PushCommand) => post<PushResult>('execute', params),
   relations: (params: BillIdentity, signal: AbortSignal) =>
     post<BillRelation[]>('relations', params, signal),

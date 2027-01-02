@@ -33,6 +33,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionReviewVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
@@ -84,7 +85,7 @@ class SolutionCandidatePostgresTests {
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("workflow", workflow);
         ledger = spy(new SolutionLedger(db.jdbc, user, json));
-        var installation = new SolutionInstallTxService(ledger, planner, mock(BillDelivery.class), mock(ConversionDelivery.class), mapper, reviewer, beans.getBeanProvider(WorkflowInstallation.class), user, mock(DirectoryWriter.class), mock(DirectoryLedger.class), mock(ReportDelivery.class));
+        var installation = new SolutionInstallTxService(ledger, planner, mock(BillDelivery.class), mock(ConversionDelivery.class), mapper, reviewer, beans.getBeanProvider(WorkflowInstallation.class), user, mock(DirectoryWriter.class), mock(DirectoryLedger.class), mock(ReportDelivery.class), mock(PrintDelivery.class));
         installer = new SolutionInstallService(archive, mapper, reviewer, transactional(SolutionInstallTxService.class, installation));
         service = new SolutionCandidateService(mapper, Mappers.getMapper(SolutionCandidateConverter.class), tx, reviewer);
         when(workflow.install(any(), any())).thenReturn(List.of(new WorkflowInstallation.Installed("approval", 1, "a".repeat(64), List.of("启用差旅审批 V1"))));
@@ -106,7 +107,7 @@ class SolutionCandidatePostgresTests {
         var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of(), directory);
         var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of());
         var assessment = new Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), issues, evidence, List.of(new WorkflowInstallation.Plan("approval", "出差审批", flow.business(), "{}", 0, 1, "{}")));
-        when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null, List.of(), null), assessment));
+        when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null, List.of(), null, List.of()), assessment));
     }
 
     private SolutionReviewForm create() {
@@ -148,8 +149,8 @@ class SolutionCandidatePostgresTests {
                 requireBackfillTransaction();
                 return review.plan();
             });
-            var planning = new AppSolutionTxService(null, null, ledger, planner, null, null, null, archive, null, null, json, null);
-            var solutions = new AppSolutionService(null, null, ledger, null, null, null, transactional(AppSolutionTxService.class, planning), json, archive, null, null);
+            var planning = new AppSolutionTxService(null, null, ledger, planner, null, null, null, archive, null, null, json, null, mock(PrintDelivery.class));
+            var solutions = new AppSolutionService(null, null, ledger, null, null, null, transactional(AppSolutionTxService.class, planning), json, archive, null, null, mock(PrintDelivery.class));
             var reviewer = new SolutionReviewer(archive, planner, json);
             var candidate = new SolutionCandidateTxService(mapper, reviewer, null, json);
             var candidates = new SolutionCandidateService(mapper, Mappers.getMapper(SolutionCandidateConverter.class),

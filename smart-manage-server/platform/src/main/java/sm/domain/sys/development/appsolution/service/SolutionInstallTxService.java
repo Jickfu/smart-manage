@@ -18,6 +18,7 @@ import sm.domain.sys.development.appsolution.service.SolutionInstallService.Comm
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowInstallation;
@@ -44,6 +45,7 @@ class SolutionInstallTxService {
     private final DirectoryWriter directories;
     private final DirectoryLedger directoryLedger;
     private final ReportDelivery reports;
+    private final PrintDelivery prints;
 
     public SolutionRunVO install(Command command, PublicationAttempt<SolutionStepVO> attempt) {
         var existing = lockRequest(command);
@@ -87,6 +89,10 @@ class SolutionInstallTxService {
         for (var report : plan.reports()) {
             attempt.writing("安装报表 " + report.definition().reportKey());
             reports.install(report);
+        }
+        for (var template : plan.prints()) {
+            attempt.writing("安装打印模板 " + template.definition().key());
+            prints.install(template);
         }
         if (plan.home() != null) {
             attempt.writing("安装首页");

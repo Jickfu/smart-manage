@@ -44,7 +44,7 @@ record ReleaseSelection(ApplicationReleaseVO view, ReleaseCatalog.Source source,
                 }
                 check(!item.key().equals(key), "复制目标需重新分配身份：" + key);
                 switch (item.kind()) {
-                    case BILL, REPORT -> check(DesignApplications.pageKey(key) && key.startsWith(view.target() + "."), "页面键不属于目标应用或编码不符合规范：" + key);
+                    case BILL, REPORT, PRINT -> check(DesignApplications.pageKey(key) && key.startsWith(view.target() + "."), "页面键不属于目标应用或编码不符合规范：" + key);
                     case HOME -> check(key.equals(view.target()), "首页必须归属目标应用");
                     case RULE -> check(key.matches("[a-z][A-Za-z0-9_]{0,63}"), "转换规则编码格式错误：" + key);
                     case FLOW -> check(key.matches("[a-z][A-Za-z0-9_]{0,79}"), "流程编码格式错误：" + key);

@@ -94,6 +94,9 @@ final class BillDeliveryDefinition {
         }
         for (var command : BillActions.custom(model)) {
             details.add("操作处理器 " + command.handler() + "（" + command.name() + "）");
+            if (command.steps() != null) {
+                command.steps().forEach(step -> details.add("操作服务 " + step.handler() + "（" + command.name() + "）"));
+            }
         }
         return List.copyOf(details);
     }

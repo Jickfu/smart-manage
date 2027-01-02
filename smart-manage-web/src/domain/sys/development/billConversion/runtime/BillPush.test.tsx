@@ -35,6 +35,7 @@ vi.mock('./api', () => ({
     drawSources: vi.fn(),
     options: vi.fn(),
     execute: vi.fn(),
+    batch: vi.fn(),
     relations: vi.fn(),
   },
 }));
@@ -632,6 +633,7 @@ it('未命中可见规则时展示操作建议，不发起下推', async () => {
 
 it('联查区分上下游，已删除目标保留历史且不能打开，其他目标按当前访问结果导航', async () => {
   const relation: BillRelation = {
+    relationId: '500',
     ...target,
     direction: 'DOWNSTREAM',
     deleted: true,
@@ -677,4 +679,98 @@ it('联查区分上下游，已删除目标保留历史且不能打开，其他�
   await click('SRC-1');
   expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith(upstream);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('多张单据按分配确认，网络异常只重试原命令，成功后清理每张来源的待核对标识', async () => {
+  const records = [summary, { ...summary, id: '100001', number: 'REQ-2' }];
+  const entry = {
+    ...countedEntry,
+    rows: [{ ...line, quantity: '10', remaining: '10', used: '0' }],
+  };
+  vi.mocked(billPushApi.options).mockResolvedValue([
+    {
+      ...option,
+      quantityEntries: [entry],
+      hasWriteback: false,
+      distribution: { merge: true, append: true, targetVersion: 1, parameters: [] },
+    },
+  ]);
+  client.setQueryData(billQueryKeys.definition(option.targetKey), {
+    orgId: user.currentOrgId,
+    publishedVersion: 1,
+    definition: {
+      objectKey: option.targetKey,
+      entities: [
+        { id: 'head', key: 'head', fields: [] },
+        {
+          id: 'purchases',
+          key: 'items',
+          fields: [{ id: 'qty', key: 'quantity', name: '采购数量' }],
+        },
+      ],
+    },
+  });
+  vi.mocked(billPushApi.batch)
+    .mockResolvedValueOnce({
+      confirmation: 'preview',
+      unavailableCount: 0,
+      receipts: [],
+      groups: [
+        {
+          businessDate: summary.bizDate,
+          allocations: [[1, 2]],
+          preview: {
+            head: { values: {}, references: {} },
+            entries: { items: [{ values: { quantity: '20' }, references: {} }] },
+          },
+        },
+      ],
+    })
+    .mockRejectedValueOnce(new Error('response lost'))
+    .mockResolvedValueOnce({ receipts: [target], groups: [], unavailableCount: 1 });
+  await render(
+    <PushDialog
+      bill={source}
+      records={records}
+      userId="10"
+      version={7}
+      number="2 张源单"
+      onClose={close}
+    />,
+  );
+  await click('下一步');
+  await settle();
+  await act(async () =>
+    document.querySelector<HTMLInputElement>('thead input[type="checkbox"]')!.click(),
+  );
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索待分配明细"]')!;
+  const filter = async (keyword: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        keyword,
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await filter('REQ-2');
+  await click('拆分');
+  expect(document.querySelectorAll('input[aria-label="本次数量"]')).toHaveLength(2);
+  await click('移除');
+  await filter('');
+  await click('预览分组');
+  expect(document.body.textContent).toContain('REQ-2');
+  expect(document.body.textContent).toContain('20');
+  await click('确认生成');
+  const second = pushReceiptKey(user.id, { ...source, id: '100001' });
+  expect(sessionStorage.getItem(key)).toContain('partial');
+  expect(sessionStorage.getItem(second)).toContain('partial');
+  expect(button('上一步')?.disabled).toBe(true);
+  await click('按原请求重试');
+  const calls = vi.mocked(billPushApi.batch).mock.calls;
+  expect(calls[1]?.[0].parts.map((item) => item.id)).toEqual([summary.id, '100001']);
+  expect(calls[1]?.[0]).toEqual(calls[2]?.[0]);
+  expect(document.body.textContent).toContain('1 张原目标已删除或不可见');
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(sessionStorage.getItem(second)).toBeNull();
+  expect(document.body.textContent).toContain('EXP-1');
 });

@@ -23,6 +23,33 @@ import static sm.domain.sys.development.report.service.ReportChecks.layout;
 class ReportDeliveryService implements ReportDelivery {
     private final ReportStore store;
     private final ReportWriter writer;
+    private final sm.domain.sys.development.billdesign.contract.BillObjectGateway bills;
+    private final sm.domain.sys.development.billdesign.contract.BillProjection projection;
+
+    @Override
+    public BillDescriptor codeSource(ReportDefinition report) {
+        var descriptor = bills.describeCodeBill(report.objectKey());
+        check(report.lines() != null && descriptor.version() == report.sourceVersion() && projection.supports(descriptor), "代码来源缺少对应版本或批量投影：" + report.objectKey());
+        return descriptor;
+    }
+
+    @Override
+    public List<ReportDefinition> dependingOn(Set<String> rules) {
+        return store.dependingOn(rules);
+    }
+
+    @Override
+    public List<String> printLabels(String key, int version) {
+        var report = find(key);
+        current(report != null && report.version() == version);
+        var definition = report.definition();
+        var source = bills.lockDefinition(definition.objectKey(), definition.sourceVersion());
+        if (definition.lines() != null) {
+            return ReportLines.outputColumns(definition, source).stream().map(field -> field.title()).toList();
+        }
+        String group = "MONTH".equals(definition.grouping()) ? "业务月份" : "单据状态";
+        return definition.fieldId() == null ? List.of(group, "单据数") : List.of(group, "单据数", "合计" + java.util.Objects.toString(definition.unit(), ""));
+    }
 
     @Override
     public List<Published<ReportDefinition>> published() {
@@ -58,7 +85,7 @@ class ReportDeliveryService implements ReportDelivery {
     public Plan<ReportDefinition> planDraft(String key, BillDescriptor source) {
         var state = store.find(key);
         check(state != null, "报表草稿不存在：" + key);
-        var definition = bind(state.draft(), source);
+        var definition = bind(state.draft(), source == null ? codeSource(state.draft()) : source);
         writer.catalog(definition, state, null, false);
         return revision(state.publication(), definition);
     }

@@ -33,7 +33,9 @@ import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
 import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillPreparation;
+import sm.domain.sys.development.billdesign.contract.BillProjection;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.CodeBillProjection;
 import sm.domain.sys.development.billdesign.contract.CodeBillRowReceipt;
 import sm.domain.sys.development.billexchange.contract.CodeBillExchange;
 import sm.system.bill.BillStatusPolicy;
@@ -48,7 +50,7 @@ import static sm.domain.demo.procurement.purchaserequisition.service.PurchaseReq
 /** 采购申请只向交互调用开放查询、整单读取和草稿生成，授权与原生单据一致。 */
 @Component
 @RequiredArgsConstructor
-class PurchaseRequisitionBillProvider implements CodeBillRowReceipt, CodeBillExchange {
+class PurchaseRequisitionBillProvider implements CodeBillRowReceipt, CodeBillExchange, CodeBillProjection {
     private static final String ITEMS = "items";
     private static final BillStatusPolicy STATUS = BillStatusPolicy.standard();
     private final PurchaseRequisitionMapper mapper;
@@ -133,7 +135,7 @@ class PurchaseRequisitionBillProvider implements CodeBillRowReceipt, CodeBillExc
                 .select(PurchaseRequisitionEntity::getId, PurchaseRequisitionEntity::getNumber, PurchaseRequisitionEntity::getBillStatus,
                         PurchaseRequisitionEntity::getOrgId, PurchaseRequisitionEntity::getApplicantId))
                 .stream().collect(Collectors.toUnmodifiableMap(PurchaseRequisitionEntity::getId, item -> new BillLookup.Item(item.getNumber(),
-                        writable != null && scope.allows(item, writable) && STATUS.isEditable(item.getBillStatus()))));
+                        writable != null && scope.allows(item, writable) && STATUS.isEditable(item.getBillStatus()), item.getBillStatus())));
     }
 
     @Override
@@ -150,6 +152,40 @@ class PurchaseRequisitionBillProvider implements CodeBillRowReceipt, CodeBillExc
                 .orderByAsc(PurchaseRequisitionEntryEntity::getId)).stream()
                 .map(line -> new BillDocument.Row(line.getId(), data(line))).toList();
         return new BillDocument(header(bill), new BillDocument.Data(headerValues(bill), Map.of()), Map.of(ITEMS, detail));
+    }
+
+    /** 列表和分录分两次批量取数。同一可见性条件用于筛选和读取，未授权单据不参与汇总。 */
+    @Override
+    public List<BillDocument> project(BillProjection.Range range) {
+        requireAccess(BillDescriptor.Operation.READ);
+        if (range.printing()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "采购申请未开放单据打印");
+        }
+        var headers = mapper.selectList(visible()
+                .between(PurchaseRequisitionEntity::getBizDate, range.start(), range.end())
+                .in(!range.statuses().isEmpty(), PurchaseRequisitionEntity::getBillStatus, range.statuses())
+                .orderByDesc(PurchaseRequisitionEntity::getBizDate, PurchaseRequisitionEntity::getId)
+                .last("LIMIT " + (BillProjection.LIMIT + 1)));
+        if (headers.isEmpty()) {
+            return List.of();
+        }
+        if (headers.size() > BillProjection.LIMIT) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "采购申请过多，请缩小日期范围");
+        }
+        var ids = headers.stream().map(PurchaseRequisitionEntity::getId).toList();
+        var rows = entries.selectList(new LambdaQueryWrapper<PurchaseRequisitionEntryEntity>()
+                .in(PurchaseRequisitionEntryEntity::getParentId, ids)
+                .orderByAsc(PurchaseRequisitionEntryEntity::getSort, PurchaseRequisitionEntryEntity::getId)
+                .last("LIMIT " + (BillProjection.LIMIT + 1)));
+        if (rows.size() > BillProjection.LIMIT) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "采购申请明细过多，请缩小日期范围");
+        }
+        var details = new LinkedHashMap<Long, List<BillDocument.Row>>();
+        for (var row : rows) {
+            details.computeIfAbsent(row.getParentId(), ignored -> new java.util.ArrayList<>()).add(new BillDocument.Row(row.getId(), data(row)));
+        }
+        return headers.stream().map(bill -> new BillDocument(header(bill), new BillDocument.Data(headerValues(bill), Map.of()),
+                Map.of(ITEMS, details.getOrDefault(bill.getId(), List.of())))).toList();
     }
 
     private static BillPage.Item header(PurchaseRequisitionEntity bill) {

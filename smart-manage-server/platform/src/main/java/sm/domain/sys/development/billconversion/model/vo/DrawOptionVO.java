@@ -10,5 +10,10 @@ public record DrawOptionVO(
         @Schema(description = "已发布的规则名称") String name,
         @Schema(description = "规则编码") String number,
         @Schema(description = "源单据对象键") String sourceKey,
-        @Schema(description = "源单据名称") String sourceName) {
+        @Schema(description = "源单据名称") String sourceName,
+        @Schema(description = "按分组分配多张来源") boolean grouped,
+        @Schema(description = "可合入暂存单") boolean append) {
+    public DrawOptionVO(long ruleId, int publishedVersion, String name, String number, String sourceKey, String sourceName) {
+        this(ruleId, publishedVersion, name, number, sourceKey, sourceName, false, false);
+    }
 }

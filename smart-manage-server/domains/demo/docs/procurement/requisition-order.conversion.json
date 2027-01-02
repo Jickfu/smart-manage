@@ -1,0 +1,145 @@
+{
+  "number": "createPurchaseOrder",
+  "name": "按供应商生成采购订单",
+  "rule": {
+    "schemaVersion": 1,
+    "source": {
+      "objectKey": "demo.procurement.purchase-requisition",
+      "version": 1
+    },
+    "target": {
+      "objectKey": "demo.procurement.purchase_order",
+      "version": 1
+    },
+    "bizDate": {
+      "kind": "PARAMETER",
+      "key": "businessDate"
+    },
+    "condition": {
+      "logic": "ALL",
+      "conditions": [
+        {
+          "left": {
+            "kind": "HEADER",
+            "key": "billStatus"
+          },
+          "operator": "EQ",
+          "right": "B"
+        }
+      ]
+    },
+    "entries": [
+      {
+        "targetEntryId": "purchaseItems",
+        "mode": "EACH",
+        "sourceEntryId": "purchaseItems",
+        "sourceQuantityFieldId": "item_quantity",
+        "targetQuantityFieldId": "item_quantity"
+      },
+      {
+        "targetEntryId": "deliverySchedules",
+        "mode": "EMPTY"
+      }
+    ],
+    "mappings": [
+      {
+        "target": {
+          "scope": "head",
+          "fieldId": "head_currency"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "LITERAL",
+          "literal": "CNY"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_materialName"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_materialName"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_specification"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_specification"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_unit"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_unit"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_remark"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_remark"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_requiredDate"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_requiredDate"
+        }
+      },
+      {
+        "target": {
+          "scope": "purchaseItems",
+          "fieldId": "item_quantity"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_quantity"
+        }
+      }
+    ],
+    "plugins": [],
+    "allowRepeat": true,
+    "writebacks": [],
+    "grouping": {
+      "headFields": [
+        "head_supplier",
+        "head_currency"
+      ],
+      "lineFields": [],
+      "parameters": [
+        "head_supplier"
+      ],
+      "reductions": {},
+      "append": true
+    }
+  }
+}

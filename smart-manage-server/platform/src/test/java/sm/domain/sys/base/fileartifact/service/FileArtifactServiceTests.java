@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
+import sm.domain.sys.base.fileartifact.contract.OutputAccess;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
 import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
@@ -118,6 +119,48 @@ class FileArtifactServiceTests {
         assertThat(candidate.getStatus()).isEqualTo("PENDING_DELETE");
         assertThat(service.cleanupExpiredAndPending()).isZero();
         assertThat(candidate.getStatus()).isEqualTo("DELETED");
+    }
+
+    @Test
+    void deniedOutputClaimReleasesItsDownloadSlot() {
+        var fixture = fixture(staleClaim(FileStoragePurpose.BUSINESS_OUTPUT));
+        var policy = registerOutputPolicy(fixture.service());
+        var claim = new FileArtifactDownloadClaim(fixture.staleClaim(), "claim-value");
+        when(fixture.txService().claim(any(), any(), any())).thenReturn(claim);
+        var denied = new IllegalStateException("当前组织无权访问");
+        doThrow(denied).when(policy).authorize(1L);
+        assertThatThrownBy(() -> fixture.service().claim(1L)).isSameAs(denied);
+        verify(fixture.txService()).release(claim);
+    }
+
+    @Test
+    void expiredOutputForgetsFiltersEvenWhenStorageFails() {
+        var mapper = mock(FileArtifactMapper.class);
+        var storage = mock(FileStorageServiceFactory.class);
+        var service = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
+        var policy = registerOutputPolicy(service);
+        var candidate = expiredArtifact();
+        candidate.setId(7L);
+        candidate.setPurpose(FileStoragePurpose.BUSINESS_OUTPUT.name());
+        when(mapper.selectCleanupBatch(any(), any(), any(), any(), anyInt())).thenReturn(List.of(candidate));
+        when(mapper.updateById(candidate)).thenReturn(0, 1);
+        when(storage.getService("LOCAL")).thenThrow(new IllegalStateException("模拟存储故障"));
+
+        // 下载声明先到时仍需保留复核条件，失效事务提交后才可清除。
+        assertThat(service.cleanupExpiredAndPending()).isZero();
+        verifyNoInteractions(policy);
+        candidate.setStatus("ACTIVE");
+        assertThat(service.cleanupExpiredAndPending()).isOne();
+        verify(policy).discard(7L);
+        assertThat(candidate.getStatus()).isEqualTo("PENDING_DELETE");
+    }
+
+    private OutputAccess registerOutputPolicy(FileArtifactService service) {
+        var policy = mock(OutputAccess.class);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("policy", policy);
+        service.outputAccess(beans.getBeanProvider(OutputAccess.class));
+        return policy;
     }
 
     private FileArtifactEntity expiredArtifact() {

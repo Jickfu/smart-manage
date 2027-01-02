@@ -262,7 +262,7 @@ const detailModel: BillDefinition = {
   },
 };
 
-it('按整单计算转换范围，同一张已提交单的多条明细可下推，混选或非暂存状态禁止删除', async () => {
+it('按整单去重并允许多选进入下推，联查只限单张，混选或非暂存状态禁止删除', async () => {
   client.setQueryData(billQueryKeys.definition(detailModel.objectKey), {
     ...published,
     definition: { ...detailModel, operations: ['delete'] },
@@ -294,7 +294,8 @@ it('按整单计算转换范围，同一张已提交单的多条明细可下推�
   expect(button('上下游').disabled).toBe(false);
   expect(button('删除').disabled).toBe(true);
   await check('draft');
-  expect(button('下推').disabled).toBe(true);
+  // 多张源单可以进入规则选择，状态及行条件由发布规则判定。
+  expect(button('下推').disabled).toBe(false);
   expect(button('上下游').disabled).toBe(true);
   expect(button('删除').disabled).toBe(true);
   await check('first:1');

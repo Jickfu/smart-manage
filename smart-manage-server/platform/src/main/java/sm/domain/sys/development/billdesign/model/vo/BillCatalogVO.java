@@ -15,7 +15,9 @@ public record BillCatalogVO(
             @Schema(description = "处理器版本键") String key,
             @Schema(description = "中文名") String name,
             @Schema(description = "字段参数") List<Parameter> parameters,
-            @Schema(description = "允许回填的参数") List<String> writable) {
+            @Schema(description = "允许回填的参数") List<String> writable,
+            @Schema(description = "可用阶段，command.execute 主操作、command.service 后续步骤") List<String> events,
+            @Schema(description = "可参加纯计算预览") boolean preparation) {
     }
 
     @Schema(description = "应用归属")

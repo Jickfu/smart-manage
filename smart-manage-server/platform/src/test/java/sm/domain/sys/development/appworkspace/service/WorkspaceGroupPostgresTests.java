@@ -79,6 +79,7 @@ class WorkspaceGroupPostgresTests {
                 WorkspacePermission.APPLY_MENUS, WorkspacePermission.READINESS, WorkspacePermission.INITIALIZE, WorkspacePermission.FORMULA_CATALOG, WorkspacePermission.FORMULAS,
                 WorkspacePermission.SAVE_FORMULA, WorkspacePermission.PUBLISH_FORMULA, WorkspacePermission.SIMULATE_FORMULA,
                 WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.SAVE_REPORT, WorkspacePermission.PUBLISH_REPORT, WorkspacePermission.HOME_LAYOUT, WorkspacePermission.SAVE_HOME_LAYOUT, WorkspacePermission.PUBLISH_HOME_LAYOUT,
+                WorkspacePermission.PRINT_TEMPLATES, WorkspacePermission.SAVE_PRINT_TEMPLATE, WorkspacePermission.PUBLISH_PRINT_TEMPLATE,
                 WorkspacePermission.RELEASE_PLAN, WorkspacePermission.SAVE_RELEASE_PLAN, WorkspacePermission.EXECUTE_RELEASE),
                 Set.copyOf(permissions));
         assertEquals(WorkspacePermission.LIST_PAGE, database.jdbc.queryForObject("""

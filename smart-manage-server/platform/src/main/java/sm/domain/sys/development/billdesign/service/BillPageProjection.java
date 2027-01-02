@@ -26,7 +26,7 @@ final class BillPageProjection {
             return page;
         }
         var entities = page.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(),
-                entity.fields().stream().map(field -> field.limit(!fields.readable(field.id()) ? "HIDDEN" : !fields.writable(field.id()) ? "READ_ONLY" : null)).toList())).toList();
+                entity.fields().stream().map(field -> field.limit(!fields.readable(field.id()) ? "HIDDEN" : !fields.writable(field.id()) ? "READ_ONLY" : null)).toList(), entity.parentEntryId(), entity.parentQuantityFieldId(), entity.quantityFieldId())).toList();
         var plugins = page.plugins().stream().filter(binding -> (binding.triggerId() == null || fields.readable(binding.triggerId()))
                 && binding.bindings().values().stream().allMatch(fields::readable)).toList();
         var rules = page.rules() == null ? null : page.rules().stream().filter(rule -> BillFieldSecurity.visible(rule, fields.hidden())).toList();
@@ -39,14 +39,14 @@ final class BillPageProjection {
     }
 
     static BillRuntimeVO.Page page(BillDefinitionForm model, List<String> permissions) {
-        var sections = model.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(), entity.fields().stream().map(BillPageProjection::field).toList())).toList();
+        var sections = model.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(), entity.fields().stream().map(BillPageProjection::field).toList(), entity.parentEntryId(), entity.parentQuantityFieldId(), entity.quantityFieldId())).toList();
         var handlers = model.plugins().stream().filter(binding -> binding.enabled() && (binding.event().startsWith("form.") || binding.event().startsWith("list."))).toList();
         return new BillRuntimeVO.Page(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), handlers, list(model.listView()), model.workflowEnabled(), model.masterData(), model.numbering() != null, model.attachments(), model.dataPolicy(),
                 model.rules() == null ? null : model.rules().stream().filter(item -> Boolean.TRUE.equals(item.enabled())).toList(),
                 model.commands() == null
                         ? null
                         : model.commands().stream().filter(item -> Boolean.TRUE.equals(item.enabled()) && permissions.contains(item.permission()))
-                                .map(item -> new BillRuntimeVO.Command(item.id(), item.name(), item.operation(), item.positions(), item.icon(), item.enabledWhen())).toList());
+                                .map(item -> new BillRuntimeVO.Command(item.id(), item.name(), item.operation(), item.positions(), item.icon(), item.enabledWhen(), item.batchMode(), BillRemainingPlan.KEY.equals(item.handler()))).toList());
     }
 
     static BillRuntimeVO.Page approval(BillDefinitionForm model) {

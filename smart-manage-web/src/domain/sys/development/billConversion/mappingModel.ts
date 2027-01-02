@@ -69,6 +69,10 @@ export function sourceRows(source: BillObjectDetail, entryId?: string): SourceRo
   }
   append('head', '单据头', source.fields);
   const entry = source.entries.find((item) => item.id === entryId);
+  if (entry?.parentEntryId) {
+    const parent = source.entries.find((item) => item.id === entry.parentEntryId);
+    if (parent) append(parent.id, parent.name + '（父行）', parent.fields);
+  }
   if (entry) append(entry.id, entry.name, entry.fields);
   return choices;
 }

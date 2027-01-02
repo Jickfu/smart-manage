@@ -1,15 +1,19 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
+import sm.domain.sys.development.billdesign.mapper.BillExecutionMapper;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
@@ -18,6 +22,7 @@ import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
 import sm.domain.sys.development.billdesign.model.form.MasterDataStateForm;
+import sm.domain.sys.development.billdesign.model.vo.BillActionResultVO;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
@@ -35,6 +40,8 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 @Transactional(rollbackFor = Exception.class)
 @RequiredArgsConstructor
 class BillRuntimeTxService {
+    private final BillExecutionMapper executions;
+    private final JsonMapper json;
     private final BillRuntimeReader reader;
     private final MasterDataMaintenance masterData;
     private final BillTableStore tables;
@@ -154,27 +161,70 @@ class BillRuntimeTxService {
         }
     }
 
+    public BillActionResultVO previewAction(BillExecuteForm form, String mode) {
+        return executeAction(form, mode, null);
+    }
+
+    /** 整组按主键顺序加锁，返回按用户勾选顺序排列。每次执行仍重新核对权限和单据版本。 */
+    public List<BillActionResultVO> executeActions(List<BillExecuteForm> requests, String mode, List<BillExecution> runs) {
+        var indexes = new ArrayList<Integer>();
+        for (int index = 0; index < requests.size(); index++) {
+            indexes.add(index);
+        }
+        indexes.sort(Comparator.comparing(index -> requests.get(index).id()));
+        var results = new BillActionResultVO[requests.size()];
+        for (int index : indexes) {
+            results[index] = executeAction(requests.get(index), mode, runs.get(index));
+        }
+        return List.of(results);
+    }
+
     /** 先锁定版本再调用处理器，连点或网络重试不能在同一版本重复执行。 */
-    public String execute(BillExecuteForm form) {
+    private BillActionResultVO executeAction(BillExecuteForm form, String mode, BillExecution run) {
         check(form.id() != null && form.version() != null && form.command() != null && form.command().matches("[a-z][a-z0-9_]{0,29}"), "请提供有效的单据、版本与操作编码");
         var access = reader.request(form.objectKey(), form.publishedVersion(), "command_" + form.command());
         check(Long.valueOf(access.orgId()).equals(form.expectedOrgId()), "当前组织已切换，请重新打开单据");
         var command = BillActions.custom(access.model()).stream().filter(item -> item.id().equals(form.command()) && Boolean.TRUE.equals(item.enabled())).findFirst()
                 .orElseThrow(() -> new BizException(ResultEnum.PERMISSION_ERROR, "该操作不可用"));
-        tables.requireEditable(access.model(), access.orgId(), access.userId(), form.id(), form.version(), false);
-        var record = tables.detail(access.model(), access.orgId(), access.userId(), form.id());
-        var locked = writer.lockedFields(access, form.id());
-        long start = System.nanoTime();
-        boolean returned = false;
-        BillSaveForm updated;
-        try {
-            updated = plugins.commands.apply(access, record, command, locked);
-            returned = true;
-        } finally {
-            // 工作台反馈处理器本身的结果，后续保存仍可能因业务校验被拒绝。
-            plugins.activity.record(new PluginActivity.Host(access.model().objectKey(), access.version()), "command:" + command.id(), System.nanoTime() - start, returned);
+        check(mode == null || mode.equals(command.batchMode()), "批量方式与已发布操作不符");
+        boolean preview = run == null;
+        if (!preview) {
+            run.begin(access, command);
         }
-        return Long.toString(persist(access, updated, false));
+        try {
+            tables.requireEditable(access.model(), access.orgId(), access.userId(), form.id(), form.version(), false);
+            var record = tables.detail(access.model(), access.orgId(), access.userId(), form.id());
+            var locked = writer.lockedFields(access, form.id());
+            long start = System.nanoTime();
+            boolean returned = false;
+            BillActions.Prepared updated;
+            try {
+                updated = plugins.commands.prepare(access, record, command, locked, references, preview);
+                returned = true;
+            } finally {
+                if (!preview) {
+                    long elapsed = System.nanoTime() - start;
+                    String binding = "command:" + command.id();
+                    plugins.activity.record(new PluginActivity.Host(access.model().objectKey(), access.version()), binding, elapsed, returned);
+                }
+            }
+            if (preview) {
+                var prepared = writer.prepareAction(access, updated.form());
+                String hint = prepared.skipped().isEmpty() ? "保存预检通过" : String.join("；", prepared.skipped());
+                return new BillActionResultVO(form.id(), null, true, hint, updated.changes());
+            }
+            // 数量已补足时不触发写后插件、通知或版本递增，保留此次检查的诊断。
+            boolean unchanged = BillRemainingPlan.KEY.equals(command.handler()) && updated.changes().isEmpty();
+            if (!unchanged) {
+                persist(access, updated.form(), false);
+            }
+            check(executions.insertExecution(run.entry(json, null, !unchanged)) == 1, "保存操作执行记录失败");
+            return new BillActionResultVO(form.id(), run.id, true, unchanged ? "已全部分配" : "执行成功", updated.changes());
+        } finally {
+            if (!preview) {
+                run.end();
+            }
+        }
     }
 
     public String delete(BillCommandForm form) {

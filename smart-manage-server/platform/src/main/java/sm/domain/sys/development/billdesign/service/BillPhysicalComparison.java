@@ -32,7 +32,7 @@ class BillPhysicalComparison {
         schema = new BillTableSchema(jdbc);
     }
 
-    private record Table(String name, String key, String parent, Map<String, BillTableSchema.Column> columns,
+    private record Table(String name, String key, String parent, String entryOwner, Map<String, BillTableSchema.Column> columns,
             Map<String, String> businessKeys, Set<String> constraints, String index, String indexDefinition) {
     }
 
@@ -72,10 +72,10 @@ class BillPhysicalComparison {
             }
             String index = isHead(entity) ? ownerIndex(entity) : null;
             String definition = index == null ? null : BillTableSchema.ownerDefinition(model, entity);
-            var details = new Table(entity.name(), entity.key(), parent, columns, keys, BillTableSchema.keys(model, entity), index, definition);
+            var details = new Table(entity.name(), entity.key(), parent, BillTableSchema.entryOwner(model, entity), columns, keys, BillTableSchema.keys(model, entity), index, definition);
             BillChecks.check(tables.put(name, details) == null, "实体物理表重名");
             if (relations(entity)) {
-                var references = new Table(entity.name() + "多选引用", entity.key(), name, BillTableSchema.referenceColumns(), Map.of(),
+                var references = new Table(entity.name() + "多选引用", entity.key(), name, name, BillTableSchema.referenceColumns(), Map.of(),
                         BillTableSchema.referenceKeys(entity), null, null);
                 BillChecks.check(tables.put(relationTable(name), references) == null, "多选引用关系表重名");
             }
@@ -105,7 +105,7 @@ class BillPhysicalComparison {
             rows.add(row("COLUMN", description == null ? "未登记列" : description.label(), key, name, column,
                     expected == null ? null : expected.shape().ddl(), value, after.containsKey(column) ? after.get(column).shape().ddl() : null));
         }
-        var constraints = published == null ? List.<String>of() : schema.actualKeys(published.parent(), name);
+        var constraints = published == null ? List.<String>of() : schema.actualKeys(published.parent(), name, published.entryOwner());
         var displayed = constraints.stream().map(value -> published.constraints().contains(value) ? value : "未登记约束").toList();
         rows.add(row("CONSTRAINT", "表约束", null, name, null, published == null ? null : summary(published.constraints()),
                 summary(displayed), target == null ? null : summary(target.constraints())));

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
@@ -117,15 +118,26 @@ final class BillTableStore {
         return records.getFirst();
     }
 
-    List<BillPage.Item> headers(BillDefinitionForm definition, long orgId, long userId, Set<Long> ids) {
+    Map<Long, BillLookup.Item> lookupHeaders(BillDefinitionForm definition, long orgId, long userId, Set<Long> ids, Set<Long> editable) {
         requireTransaction();
         if (ids.isEmpty()) {
-            return List.of();
+            return Map.of();
         }
         String name = table(definition, definition.entities().getFirst());
         var scope = BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.READ);
-        return jdbc.query(HEAD + " FROM " + name + " WHERE " + scope.condition() + " AND id = ANY(?)",
-                BillTableFields::header, scope.arguments(new SqlArrayValue("int8", ids.toArray())));
+        var result = new LinkedHashMap<Long, BillLookup.Item>();
+        // 同一条查询读取状态与实际在审轮次，启用审批之前的已提交单据仍按当时的生效条件统计。
+        var sql = "SELECT id, number, bill_status, EXISTS (SELECT 1 FROM t_sys_bill_approval approval WHERE approval.object_key=? AND approval.bill_id=" + name + ".id AND approval.outcome IS NULL) AS awaiting FROM " + name + " WHERE " + scope.condition() + " AND id=ANY(?)";
+        var args = new ArrayList<Object>();
+        args.add(definition.objectKey());
+        Collections.addAll(args, scope.arguments(new SqlArrayValue("int8", ids.toArray())));
+        jdbc.query(sql, row -> {
+            long id = row.getLong("id");
+            String status = row.getString("bill_status");
+            result.put(id, new BillLookup.Item(row.getString("number"),
+                    editable.contains(id) && StandardBillStatus.SAVED.getValue().equals(status), status, row.getBoolean("awaiting")));
+        }, args.toArray());
+        return result;
     }
 
     List<BillRecordVO> withRowActions(BillRuntimeReader.Access access, List<BillRecordVO> records) {
@@ -174,9 +186,9 @@ final class BillTableStore {
         }
         for (Section entity : details(definition)) {
             String name = table(definition, entity);
-            String sql = "SELECT id" + columns(name, entity.fields()) + " FROM " + name + " WHERE parent_id = ? ORDER BY sort";
+            String sql = "SELECT id" + BillTableFields.parentColumn(entity) + columns(name, entity.fields()) + " FROM " + name + " WHERE parent_id = ? ORDER BY sort";
             entries.put(entity.key(), jdbc.query(sql, (result, index) -> new BillRecordVO.Row(
-                    result.getLong("id"), BillTableFields.read(result, entity.fields())), id));
+                    result.getLong("id"), BillTableFields.read(result, entity.fields()), Map.of(), BillTableFields.parentRowId(entity, result)), id));
         }
         return records.getFirst();
     }
@@ -196,9 +208,9 @@ final class BillTableStore {
         for (var section : details(definition)) {
             String source = table(definition, section);
             owners.values().forEach(entries -> entries.put(section.key(), new ArrayList<>()));
-            String rows = "SELECT parent_id,id" + columns(source, section.fields()) + " FROM " + source + " WHERE parent_id=ANY(?) ORDER BY parent_id,sort";
+            String rows = "SELECT parent_id,id" + BillTableFields.parentColumn(section) + columns(source, section.fields()) + " FROM " + source + " WHERE parent_id=ANY(?) ORDER BY parent_id,sort";
             jdbc.query(rows, result -> {
-                var entry = new BillRecordVO.Row(result.getLong("id"), BillTableFields.read(result, section.fields()));
+                var entry = new BillRecordVO.Row(result.getLong("id"), BillTableFields.read(result, section.fields()), Map.of(), BillTableFields.parentRowId(section, result));
                 owners.get(result.getLong("parent_id")).get(section.key()).add(entry);
             }, new SqlArrayValue("int8", owners.keySet().toArray()));
         }
@@ -289,13 +301,14 @@ final class BillTableStore {
         }
         var rowIds = new HashSet<Long>();
         var temporaryIds = new LinkedHashMap<String, Map<String, Long>>();
+        var clientIds = new LinkedHashMap<String, Long>();
         for (Section entity : details) {
             List<BillSaveForm.Row> rows = form.entries().get(entity.key());
             if (rows == null || rows.size() > 100) {
                 throw invalidEntries();
             }
             var keys = new LinkedHashMap<String, Long>();
-            rowIds.addAll(saveRows(table(definition, entity), entity, rows, id, userId, create, keys));
+            rowIds.addAll(saveRows(table(definition, entity), entity, rows, id, userId, create, keys, clientIds));
             if (!keys.isEmpty()) {
                 temporaryIds.put(entity.key(), keys);
             }
@@ -408,7 +421,7 @@ final class BillTableStore {
                 """ + BY_VERSION, args.toArray()));
     }
 
-    private Set<Long> saveRows(String name, Section entity, List<BillSaveForm.Row> rows, long parentId, long userId, boolean create, Map<String, Long> keys) {
+    private Set<Long> saveRows(String name, Section entity, List<BillSaveForm.Row> rows, long parentId, long userId, boolean create, Map<String, Long> keys, Map<String, Long> clientIds) {
         // ID 必须来自当前分录表、当前父单且仅使用一次。完整集合中未再使用的旧 ID 才允许删除。
         var removed = new HashSet<Long>();
         if (!create) {
@@ -434,11 +447,22 @@ final class BillTableStore {
             long rowId = row.id() == null ? IdWorker.getId() : row.id();
             references.put(rowId, row.values());
             // 在构造 INSERT 的同一行建立回执，重复内容和后续排序都不改变行身份。
+            if (row.clientKey() != null) {
+                clientIds.put(row.clientKey(), rowId);
+                if (row.temporaryKey() == null) {
+                    keys.put(row.clientKey(), rowId);
+                }
+            }
             if (row.temporaryKey() != null) {
                 keys.put(row.temporaryKey(), rowId);
             }
             if (row.id() == null) {
                 values.addAll(List.of(rowId, userId, userId, parentId, sort));
+                if (entity.parentEntryId() != null) {
+                    var owner = row.parentRowKey() == null ? row.parentRowId() : clientIds.get(row.parentRowKey());
+                    BillChecks.check(owner != null, "未取得父分录写入回执");
+                    values.add(owner);
+                }
                 inserts.add(values.toArray());
             } else {
                 values.addAll(List.of(sort, userId, parentId, row.id()));
@@ -455,7 +479,7 @@ final class BillTableStore {
             }
         }
         if (!inserts.isEmpty()) {
-            String sql = insert(name, entity, "parent_id, sort", inserts.getFirst().length);
+            String sql = insert(name, entity, entity.parentEntryId() == null ? "parent_id, sort" : "parent_id, sort, parent_row_id", inserts.getFirst().length);
             for (int count : jdbc.batchUpdate(sql, inserts)) {
                 // 驱动重写批量 INSERT 时成功的语句可能没有逐行计数。
                 if (count != Statement.SUCCESS_NO_INFO) {

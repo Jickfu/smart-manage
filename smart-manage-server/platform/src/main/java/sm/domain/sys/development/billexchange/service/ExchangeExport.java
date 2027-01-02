@@ -1,8 +1,10 @@
 package sm.domain.sys.development.billexchange.service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -29,12 +31,20 @@ record ExchangeExport(List<String> headers, List<List<String>> rows) {
         for (var record : records) {
             group++;
             var bill = record.bill();
+            var rowKeys = new HashMap<Long, String>();
+            for (var entry : session.definition().entries()) {
+                if (session.definition().entries().stream().anyMatch(item -> entry.id().equals(item.parentEntryId()))) {
+                    for (var row : bill.entries().getOrDefault(entry.key(), List.of())) {
+                        rowKeys.put(row.id(), Integer.toString(rowKeys.size() + 1));
+                    }
+                }
+            }
             int lines = Math.max(1, bill.entries().values().stream().mapToInt(List::size).max().orElse(0));
             require(lines + rows.size() <= ExcelWorkbookService.MAX_ROWS, "单次导出最多 10000 行，请缩小范围");
             for (int index = 0; index < lines; index++) {
                 var row = new ArrayList<String>();
                 for (var column : columns) {
-                    row.add(value(record, column, group, index));
+                    row.add(value(record, column, group, index, rowKeys));
                 }
                 rows.add(row);
             }
@@ -42,8 +52,18 @@ record ExchangeExport(List<String> headers, List<List<String>> rows) {
         return new ExchangeExport(columns.stream().map(Binding::title).toList(), rows);
     }
 
-    private static String value(BillExchangeGateway.Record record, Binding column, int group, int index) {
+    private static String value(BillExchangeGateway.Record record, Binding column, int group, int index, Map<Long, String> rowKeys) {
         var bill = record.bill();
+        if (column.field() == null && column.entity() != null) {
+            var rows = bill.entries().getOrDefault(column.entity(), List.of());
+            if (index >= rows.size()) {
+                return "";
+            }
+            var row = rows.get(index);
+            var identity = rowKeys.get(column.key().endsWith(ExchangeTemplate.ROW_KEY) ? row.id() : row.parentRowId());
+            require(identity != null, "导出子分录时请同时选择可读的父分录字段");
+            return identity;
+        }
         if (column.field() == null) {
             return switch (column.key()) {
                 case ExchangeTemplate.GROUP -> Integer.toString(group);

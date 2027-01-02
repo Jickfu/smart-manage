@@ -23,6 +23,12 @@ class BillDefinitionCodec {
 
     static int version(BillDefinitionForm model) {
         check(model.entities() != null && model.entities().stream().allMatch(section -> section != null && section.fields() != null && section.fields().stream().allMatch(java.util.Objects::nonNull)), "设计定义缺少实体或字段");
+        if (model.commands() != null && model.commands().stream().anyMatch(command -> command != null && command.extended())) {
+            return 11;
+        }
+        if (model.entities().stream().anyMatch(section -> section.parentEntryId() != null)) {
+            return 10;
+        }
         if (BillSelectionPlan.extended(model) || BillListFields.usesPropertyFilters(model)
                 || model.entities().stream().flatMap(section -> section.fields().stream()).anyMatch(field -> "DATETIME".equals(field.type()))) {
             return model.hasMasterData() ? 9 : 8;

@@ -61,6 +61,9 @@ export interface BillField {
   category?: string | null;
 }
 export interface BillEntity {
+  parentEntryId?: string | null;
+  parentQuantityFieldId?: string | null;
+  quantityFieldId?: string | null;
   id: string;
   key: string;
   name: string;
@@ -163,6 +166,37 @@ export interface BillDataPolicy {
   actions: string[];
 }
 
+export interface BillActionInput {
+  kind: 'FIELD' | 'SUM' | 'LITERAL' | 'CONTEXT' | 'OUTPUT';
+  source?: string;
+  property?: string;
+  literal?: string | boolean;
+}
+
+export interface BillActionStep {
+  id: string;
+  handler: string;
+  entityId: string;
+  when?: import('./fieldTypes').Condition | null;
+  inputs: Record<string, BillActionInput>;
+  outputs: Record<string, string>;
+}
+
+export interface BillActionResult {
+  id: string;
+  executionId?: string | null;
+  success: boolean;
+  message: string;
+  changes: {
+    entity: string;
+    parentPosition?: number;
+    position?: number;
+    field: string;
+    value: unknown;
+    inserted: boolean;
+  }[];
+}
+
 export interface BillButtonCommand {
   id: string;
   name: string;
@@ -172,6 +206,10 @@ export interface BillButtonCommand {
   positions: ('edit' | 'list' | 'row')[];
   icon?: 'save' | 'check' | 'edit' | 'sync' | 'delete' | 'play' | null;
   handler?: string | null;
+  batchMode?: 'EACH' | 'GROUP' | null;
+  notifyAfterCommit?: boolean | null;
+  steps?: BillActionStep[] | null;
+  preview?: boolean;
   bindings?: Record<string, string> | null;
 }
 export interface BillDefinition {
@@ -206,6 +244,9 @@ export interface BillVersion {
 }
 export type BillValues = Record<string, string | string[] | boolean | null>;
 export interface BillRow {
+  clientKey?: string;
+  parentRowId?: string | null;
+  parentRowKey?: string;
   id?: string;
   values: BillValues;
   labels?: Record<string, string>;

@@ -347,7 +347,7 @@ class BillReferences {
         }
         return documents.stream().map(doc -> {
             var rows = new HashMap<String, List<BillRecordVO.Row>>();
-            doc.entries().forEach((key, items) -> rows.put(key, items.stream().map(row -> new BillRecordVO.Row(row.id(), row.values(), labels(entities.get(key), row.values(), names))).toList()));
+            doc.entries().forEach((key, items) -> rows.put(key, items.stream().map(row -> new BillRecordVO.Row(row.id(), row.values(), labels(entities.get(key), row.values(), names), row.parentRowId())).toList()));
             return doc.withLabels(rows, labels(entities.get("head"), doc.values(), names));
         }).toList();
     }

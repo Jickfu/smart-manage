@@ -17,6 +17,7 @@ import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.contract.BillEvolution.Fill;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
@@ -156,7 +157,7 @@ class SolutionMigrationsTests {
         var bills = mock(BillDelivery.class);
         var ledger = mock(SolutionLedger.class);
         var planner = new SolutionPlanner(bills, mock(ConversionDelivery.class), ledger, mock(SolutionWorkflows.class), json,
-                mock(CurrentUserContext.class), mock(DirectoryInstallation.class), mock(ReportDelivery.class));
+                mock(CurrentUserContext.class), mock(DirectoryInstallation.class), mock(ReportDelivery.class), mock(PrintDelivery.class));
         // 来源 V2 首装为本地 V1。升级只应用来源 V3 的声明，落地版本仍由本地发布器决定。
         when(ledger.installed("travel")).thenReturn(new SolutionLedger.Installed(bundle.manifest().lineage(), "demo.office",
                 "1.0.0", "previous", 0, Map.of(KEY, new Origin(2, SECOND))));

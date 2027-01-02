@@ -15,6 +15,14 @@ import type {
   BillVersion,
 } from './types';
 
+type LinkedRow = Pick<BillRow, 'id' | 'clientKey' | 'parentRowId' | 'parentRowKey'>;
+
+export function belongs(row: LinkedRow | undefined, parent: LinkedRow | undefined) {
+  return parent?.id
+    ? parent.id === row?.parentRowId
+    : !!parent?.clientKey && parent.clientKey === row?.parentRowKey;
+}
+
 export function isReference(field: BillField) {
   return ['USER', 'ORG', 'BASIC', 'REFERENCE', 'MULTI_REFERENCE'].includes(field.type);
 }
@@ -282,6 +290,9 @@ export function initialBillValues(
         entity.key,
         (detail?.entries[entity.key] ?? []).map((row) => ({
           id: row.id,
+          ...(row.parentRowId ? { parentRowId: row.parentRowId } : {}),
+          ...(row.clientKey ? { clientKey: row.clientKey } : {}),
+          ...(row.parentRowKey ? { parentRowKey: row.parentRowKey } : {}),
           values: formValuesFor(entity, row),
         })),
       ]),
@@ -329,7 +340,12 @@ export function buildBillCommand(
 ): BillCommand {
   const [head, ...tables] = definition.entities;
   const inputs = values.entries as
-    | Record<string, { id?: string; values?: Record<string, unknown> }[]>
+    | Record<
+        string,
+        (Pick<BillRow, 'id' | 'clientKey' | 'parentRowId' | 'parentRowKey'> & {
+          values?: Record<string, unknown>;
+        })[]
+      >
     | undefined;
   return {
     ...published,
@@ -360,6 +376,9 @@ export function buildBillCommand(
         entity.key,
         (inputs?.[entity.key] ?? []).map((row) => ({
           id: row.id,
+          ...(row.clientKey && !row.id ? { clientKey: row.clientKey } : {}),
+          ...(entity.parentEntryId && row.parentRowId ? { parentRowId: row.parentRowId } : {}),
+          ...(entity.parentEntryId && row.parentRowKey ? { parentRowKey: row.parentRowKey } : {}),
           values: commandValues(definition, entity, row.values, row.id),
         })),
       ]),

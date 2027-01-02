@@ -57,7 +57,7 @@ class PublishedPagesPostgresTests {
                 assertThat(item.getBillName()).isNull();
             });
             assertThat(jdbc.queryForList("SELECT number FROM t_sys_permission WHERE feature_id=?", String.class, featureId))
-                    .containsExactly("sys:base:expense_summary:query");
+                    .containsExactlyInAnyOrder("sys:base:expense_summary:query", "sys:base:expense_summary:print", "sys:base:expense_summary:export");
             assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM t_sys_role_perms relation JOIN t_sys_permission permission ON permission.id=relation.permission_id
                     WHERE permission.feature_id=?
@@ -65,7 +65,7 @@ class PublishedPagesPostgresTests {
             jdbc.update("UPDATE t_sys_menu SET name='自定义入口' WHERE id=?", entry);
             assertThat(PublishedPages.registerReport(jdbc, KEY, "费用月报", APP_ID, featureId, "费用统计", 1)).isEqualTo(featureId);
             assertThat(jdbc.queryForObject("SELECT name FROM t_sys_menu WHERE feature_id=?", String.class, featureId)).isEqualTo("自定义入口");
-            assertThat(jdbc.queryForObject("SELECT name FROM t_sys_permission WHERE feature_id=?", String.class, featureId)).isEqualTo("费用月报-查询");
+            assertThat(jdbc.queryForObject("SELECT name FROM t_sys_permission WHERE feature_id=? AND number LIKE '%:query'", String.class, featureId)).isEqualTo("费用月报-查询");
         });
     }
 }

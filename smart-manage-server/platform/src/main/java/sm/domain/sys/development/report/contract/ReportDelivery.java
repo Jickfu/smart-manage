@@ -18,6 +18,11 @@ public interface ReportDelivery {
 
     List<Published<ReportDefinition>> published();
 
+    List<ReportDefinition> dependingOn(Set<String> rules);
+
+    /** 读取报表列名供示例排版，不执行报表，不读取业务数据。 */
+    List<String> printLabels(String key, int version);
+
     Plan<ReportDefinition> planDraft(String key, BillDescriptor source);
 
     Plan<HomeLayout> planHomeDraft(String application, Map<String, ReportDefinition> reports);
@@ -31,6 +36,9 @@ public interface ReportDelivery {
 
     /** 首页随目录交付，无发布版时返回 null。 */
     Published<HomeLayout> home(String application);
+
+    /** 仅解析经方案计量规则声明的包外代码对象，未装配或版本不匹配立即拒绝安装。 */
+    BillDescriptor codeSource(ReportDefinition report);
 
     /** 按候选单据核验字段并重绑版本。尚待创建的应用没有本地 ID，仍须核对全局功能和权限占用。 */
     Plan<ReportDefinition> plan(ReportDefinition report, BillDescriptor source, String creatingApplication);

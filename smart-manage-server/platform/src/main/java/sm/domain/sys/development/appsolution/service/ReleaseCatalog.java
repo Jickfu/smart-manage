@@ -57,6 +57,7 @@ class ReleaseCatalog {
         var objects = designs(application, mode, entries);
         conversions(application, mode, entries);
         reports(application, mode, entries);
+        prints(application, mode, entries);
         home(application, mode, entries);
         flows(objects, entries);
         describeMenus(menus, entries);
@@ -158,8 +159,33 @@ class ReleaseCatalog {
                 return;
             }
             var body = json.readTree(content);
+            var dependencies = new ArrayList<String>();
+            dependencies.add("BILL:" + body.path("objectKey").asString());
+            if (body.path("lines").hasNonNull("ruleNumber")) {
+                dependencies.add("RULE:" + body.path("lines").path("ruleNumber").asString());
+            }
             entries.put("REPORT/" + key, new Entry(new Resource(Kind.REPORT, key, body.path("name").asString(), row.getInt(3), !row.getString(4).equals(row.getString(5)),
-                    false, List.of("BILL:" + body.path("objectKey").asString()), Map.of(), Map.of(), List.of("统计来源 " + body.path("objectKey").asString())), row.getInt(2), SolutionArchive.hash(body.toString())));
+                    false, dependencies, Map.of(), Map.of(), List.of("统计来源 " + body.path("objectKey").asString())), row.getInt(2), SolutionArchive.hash(body.toString())));
+        }, application + ".");
+    }
+
+    private void prints(String application, Mode mode, Map<String, Entry> entries) {
+        jdbc.query("""
+            SELECT print.template_key,print.version,print.published_version,print.draft,release.definition
+              FROM t_sys_print_template print LEFT JOIN t_sys_print_version release
+                ON release.template_key=print.template_key AND release.published_version=print.published_version
+             WHERE starts_with(print.template_key,?) ORDER BY print.template_key
+            """, row -> {
+            String key = row.getString(1);
+            String content = definition(row, mode, "打印模板 " + key);
+            if (content == null) {
+                return;
+            }
+            var body = json.readTree(content);
+            var source = body.path("sourceKey").asString();
+            entries.put("PRINT/" + key, new Entry(new Resource(Kind.PRINT, key, body.path("name").asString(), row.getInt(3),
+                    !row.getString(4).equals(row.getString(5)), false, List.of(body.path("purpose").asString() + ":" + source), Map.of(), Map.of(),
+                    List.of("打印来源 " + source)), row.getInt(2), SolutionArchive.hash(body.toString())));
         }, application + ".");
     }
 

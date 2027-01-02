@@ -4,6 +4,14 @@ import type { RuleValue as Expression } from '../billRuntime/businessRules';
 import { referenceProperties, isMultiple } from '../billRuntime/billValues';
 import type { BillEntity, BillField } from '../billRuntime/types';
 
+export function ruleCanRead(target: BillEntity, source: BillEntity) {
+  return source.key === 'head' || source.id === target.id || target.parentEntryId === source.id;
+}
+
+export function ruleCanAggregate(target: BillEntity, source: BillEntity) {
+  return source.key !== 'head' && (target.key === 'head' || source.parentEntryId === target.id);
+}
+
 export const comparisonNames = {
   EQ: '等于',
   NE: '不等于',
@@ -93,10 +101,9 @@ export function bindRuleExpression(
           args.length !== 1 ||
           args[0]?.args ||
           !source ||
-          source.entity.key === 'head' ||
-          target.entity.key !== 'head'
+          !ruleCanAggregate(target.entity, source.entity)
         )
-          throw problem('汇总需要一个明细字段，且目标须为单头');
+          throw problem('单头可汇总明细，父行仅可汇总所属子行');
         if (
           (aggregate === 'COUNT' ? 'INTEGER' : source.field.type) !== expected ||
           (aggregate === 'SUM' && !['INTEGER', 'DECIMAL'].includes(expected))
@@ -136,8 +143,7 @@ export function bindRuleExpression(
     const owner = columns.find((item) => item.value === field?.fieldId)?.entity;
     if (!field || !owner || field.fieldId === target.field.id || field.field.type !== expected)
       throw problem('请填写有效的' + scalarLabel(expected) + '字段或固定值');
-    if (owner.key !== 'head' && target.entity.id !== owner.id)
-      throw problem('只能直接读取单头和当前行');
+    if (!ruleCanRead(target.entity, owner)) throw problem('只能直接读取单头、父行和当前行');
     return { kind: 'FIELD', fieldId: field.fieldId, property: field.property };
   }
   try {

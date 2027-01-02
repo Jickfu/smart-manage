@@ -54,9 +54,10 @@ class BillRuntimeReader {
         var custom = BillActions.custom(model).stream().filter(item -> editable && Boolean.TRUE.equals(item.enabled())).map(item -> item.permission());
         // 整批交换还需要详情权限，导入同时受制于原有保存入口。
         boolean readable = admin || grants.contains(prefix + "detail");
-        var allowed = Stream.concat(Stream.of("listPage", "detail", "import", "export"), Stream.concat(model.operations().stream(), custom))
+        var allowed = Stream.concat(Stream.of("listPage", "detail", "import", "export", "print"), Stream.concat(model.operations().stream(), custom))
                 .filter(item -> admin || grants.contains(prefix + item))
                 .filter(item -> !"export".equals(item) || readable)
+                .filter(item -> !"print".equals(item) || readable && !model.hasMasterData())
                 .filter(item -> !"import".equals(item) || editable && model.operations().contains("save"))
                 .filter(item -> editable || !Set.of("save", "submit").contains(item)).toList();
         // 资料引用与维护分别授权。单据仍要求原有的列表、详情权限，引用不能扩大到单据权限。

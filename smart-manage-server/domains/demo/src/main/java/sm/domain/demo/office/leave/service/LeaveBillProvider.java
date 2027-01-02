@@ -40,6 +40,7 @@ import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
 import sm.domain.sys.development.billdesign.contract.CodeReferenceNumbers;
 import sm.domain.sys.development.billexchange.contract.CodeBillExchange;
 import sm.system.bill.BillStatusPolicy;
+import sm.system.bill.StandardBillStatus;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -131,7 +132,7 @@ class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation, Code
         var own = ownApplication();
         boolean canSave = StpUtil.hasPermission(LeavePermission.SAVE) && dataScope.allows(own, "SAVE");
         return mapper.selectList(query).stream().collect(Collectors.toUnmodifiableMap(LeaveEntity::getId,
-                item -> new BillLookup.Item(item.getNumber(), canSave && own.getApplicantId().equals(item.getApplicantId()) && BILL_STATUS_POLICY.isEditable(item.getBillStatus()))));
+                item -> new BillLookup.Item(item.getNumber(), canSave && own.getApplicantId().equals(item.getApplicantId()) && BILL_STATUS_POLICY.isEditable(item.getBillStatus()), item.getBillStatus(), StandardBillStatus.SUBMITTED.getValue().equals(item.getBillStatus()))));
     }
 
     @Override

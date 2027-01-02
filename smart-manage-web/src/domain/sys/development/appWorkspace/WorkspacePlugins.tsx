@@ -15,6 +15,7 @@ import type {
   InsightScope,
   WorkspaceExtension,
   WorkspaceExtensions,
+  WorkspaceExecution,
 } from './insightTypes';
 import { versionLabel } from './insightTypes';
 import { kindLabels } from './useWorkspaceAccess';
@@ -322,7 +323,102 @@ function PluginCatalog({
   );
 }
 
-type PluginView = 'catalog' | 'bindings' | 'formulas';
+const deliveryLabels = {
+  NONE: '未配置或无变更',
+  PENDING: '待投递',
+  SENDING: '投递中',
+  SENT: '已送达',
+  FAILED: '失败',
+};
+function Executions({
+  items,
+  controls,
+}: {
+  items: WorkspaceExecution[];
+  controls: PluginListControls;
+}) {
+  const list = useLocalList();
+  const rows = items.filter((item) =>
+    [
+      item.executionId,
+      item.objectKey,
+      item.commandKey,
+      item.handlerKey,
+      item.reason ?? '',
+      deliveryLabels[item.delivery],
+      ...item.phases.map((phase) => phase.handler),
+    ].some(list.matches),
+  );
+  const columns: ColumnsType<WorkspaceExecution> = [
+    { title: '执行时间', width: 172, ellipsis: true, dataIndex: 'createTime' },
+    { title: '执行标识', width: 305, ellipsis: true, dataIndex: 'executionId' },
+    {
+      title: '业务对象',
+      width: 225,
+      ellipsis: true,
+      render: (_, row) => row.objectKey + ' · V' + row.publishedVersion,
+    },
+    { title: '操作', width: 150, ellipsis: true, dataIndex: 'commandKey' },
+    { title: '处理器', width: 190, ellipsis: true, dataIndex: 'handlerKey' },
+    {
+      title: '事务结果',
+      width: 115,
+      ellipsis: true,
+      render: (_, row) => (
+        <Tag color={row.outcome === 'COMMITTED' ? 'success' : 'error'}>
+          {row.outcome === 'COMMITTED' ? '已提交' : '已回滚'}
+        </Tag>
+      ),
+    },
+    { title: '耗时 (μs)', width: 116, ellipsis: true, dataIndex: 'elapsedMicros' },
+    {
+      title: '调用阶段与次数',
+      width: 380,
+      // 各阶段分别展示绑定、次数和回调结果，需完整保留同一操作的诊断链路。
+      ellipsis: false,
+      render: (_, row) => (
+        <div className="sm-ws-wrap">
+          {row.phases.map((phase, index) => (
+            <div key={index}>
+              {phase.event} · {phase.handler} · {phase.binding} · {phase.calls} 次 · {phase.micros}{' '}
+              μs · {phase.success ? '返回成功' : '失败'}
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    {
+      title: '站内通知',
+      width: 158,
+      ellipsis: true,
+      render: (_, row) =>
+        deliveryLabels[row.delivery] + (row.attempts ? ' · ' + row.attempts + ' 次' : ''),
+    },
+    {
+      title: '原因',
+      width: 175,
+      ellipsis: true,
+      render: (_, row) => row.reason || row.deliveryReason || '—',
+    },
+  ];
+  return (
+    <ListPage<WorkspaceExecution>
+      title="应用开发"
+      {...controls}
+      {...list.listProps(rows)}
+      rowKey="executionId"
+      columns={columns}
+      quickSearchPlaceholder="搜索执行标识、业务对象、操作、处理器或原因"
+      tableNotice={{
+        key: 'executions',
+        title:
+          '展示当前组织、所选应用已发布版本最近 100 次执行。回调、事务提交和通知投递分别记录。',
+        closable: true,
+      }}
+    />
+  );
+}
+type PluginView = 'catalog' | 'bindings' | 'formulas' | 'executions';
 
 export default function WorkspacePlugins({ scope, active, application, access }: InsightScope) {
   const [draft, setDraft] = useState(false);
@@ -346,7 +442,7 @@ export default function WorkspacePlugins({ scope, active, application, access }:
     onRetry: refresh,
     toolbarContext: (
       <>
-        {!formulas && (
+        {!formulas && view !== 'executions' && (
           <Segmented
             options={[
               { label: '最新发布', value: 'release' },
@@ -361,12 +457,14 @@ export default function WorkspacePlugins({ scope, active, application, access }:
           options={[
             { label: '资源清单', value: 'catalog' },
             { label: '绑定与诊断', value: 'bindings' },
+            { label: '执行记录', value: 'executions' },
             ...(access.formulas.visible
               ? [{ label: '函数与公式', value: 'formulas' as const }]
               : []),
           ]}
           onChange={(value) => {
             setView(value);
+            if (value === 'executions') setDraft(false);
             setSelection(undefined);
           }}
         />
@@ -382,6 +480,8 @@ export default function WorkspacePlugins({ scope, active, application, access }:
       />
     );
   const data = query.data ?? { extensions: [], bindings: [] };
+  if (view === 'executions')
+    return <Executions items={query.data?.executions ?? []} controls={controls} />;
   if (view === 'catalog') {
     return (
       <PluginCatalog

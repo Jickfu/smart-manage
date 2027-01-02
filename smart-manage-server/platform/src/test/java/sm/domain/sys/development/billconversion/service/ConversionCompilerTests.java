@@ -520,4 +520,12 @@ class ConversionCompilerTests {
     private static BillDocument document(Data head, List<Row> costs) {
         return new BillDocument(new BillPage.Item(1L, 0, "A01", DATE, "B"), head, Map.of("costs", costs, "other", List.of(cost(31, "1.20"), cost(32, "1.20"))));
     }
+
+    @Test
+    void additionalSumsRequireNewRowsWhenAppending() {
+        var key = List.of("material");
+        var sums = new ConversionRuleForm.Grouping(List.of(), key, List.of(), Map.of("amount", "SUM"), true);
+        assertFalse(PushGrouping.canMergeExisting(sums));
+        assertTrue(PushGrouping.canMergeExisting(new ConversionRuleForm.Grouping(List.of(), key, List.of(), Map.of(), true)));
+    }
 }

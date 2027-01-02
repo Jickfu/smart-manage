@@ -40,7 +40,31 @@ export interface ExtensionBinding {
   activity?: { time: string; micros: number | string; success: boolean };
 }
 
+export interface WorkspaceExecution {
+  executionId: string;
+  objectKey: string;
+  publishedVersion: number;
+  commandKey: string;
+  handlerKey: string;
+  elapsedMicros: string | number;
+  phases: {
+    event: string;
+    handler: string;
+    binding: string;
+    calls: number;
+    micros: string | number;
+    success: boolean;
+  }[];
+  outcome: 'COMMITTED' | 'ROLLED_BACK';
+  reason?: string;
+  createTime: string;
+  delivery: 'NONE' | 'PENDING' | 'SENDING' | 'SENT' | 'FAILED';
+  attempts: number;
+  deliveryReason?: string;
+}
+
 export interface WorkspaceExtensions {
+  executions?: WorkspaceExecution[];
   extensions: WorkspaceExtension[];
   bindings: ExtensionBinding[];
 }

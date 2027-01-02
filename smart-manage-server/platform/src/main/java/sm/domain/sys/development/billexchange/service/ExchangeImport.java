@@ -217,6 +217,8 @@ final class ExchangeImport {
         }
         var values = fields(first, "head");
         var entries = new LinkedHashMap<String, List<Map<String, Object>>>();
+        var links = new LinkedHashMap<String, List<BillDraft.RowLink>>();
+        var localKeys = new LinkedHashMap<String, String>();
         for (var row : group) {
             if (row != first) {
                 for (var column : columns) {
@@ -227,12 +229,22 @@ final class ExchangeImport {
                 }
             }
             for (var entry : session.definition().entries()) {
-                if (byEntity.getOrDefault(entry.key(), List.of()).stream().anyMatch(column -> cell(row, column.key()) != null)) {
+                String rowKey = cell(row, entry.key() + ExchangeTemplate.ROW_KEY);
+                String owner = cell(row, entry.key() + ExchangeTemplate.OWNER_KEY);
+                if (rowKey != null || owner != null || byEntity.getOrDefault(entry.key(), List.of()).stream().anyMatch(column -> cell(row, column.key()) != null)) {
+                    require(rowKey != null || !titles.containsKey(entry.key() + ExchangeTemplate.ROW_KEY), "请为“" + entry.name() + "”填写行标识");
+                    require(owner != null || entry.parentEntryId() == null, "请为“" + entry.name() + "”填写父行标识");
+                    // 同一文件中不同父表都可使用数字 1。用表身份隔离，允许子行排在其父行之前。
+                    if (rowKey != null || owner != null) {
+                        String client = rowKey == null ? null : localKeys.computeIfAbsent(entry.id() + ":" + rowKey, ignored -> "row" + localKeys.size());
+                        String parentKey = owner == null ? null : localKeys.computeIfAbsent(entry.parentEntryId() + ":" + owner, ignored -> "row" + localKeys.size());
+                        links.computeIfAbsent(entry.key(), ignored -> new ArrayList<>()).add(new BillDraft.RowLink(client, parentKey));
+                    }
                     entries.computeIfAbsent(entry.key(), ignored -> new ArrayList<>()).add(fields(row, entry.key()));
                 }
             }
         }
-        return new Item(first.rowNumber(), number, parent, new BillDraft(orgId, date, values, entries));
+        return new Item(first.rowNumber(), number, parent, new BillDraft(orgId, date, values, entries, links));
     }
 
     private String cell(ExcelDataRow row, String key) {

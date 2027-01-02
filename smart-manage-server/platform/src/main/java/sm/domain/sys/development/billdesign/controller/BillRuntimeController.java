@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.sys.development.billdesign.model.form.BillActionBatchForm;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
@@ -15,6 +16,8 @@ import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
 import sm.domain.sys.development.billdesign.model.form.MasterDataStateForm;
+import sm.domain.sys.development.billdesign.model.vo.BillActionBatchVO;
+import sm.domain.sys.development.billdesign.model.vo.BillActionResultVO;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
@@ -88,6 +91,21 @@ public class BillRuntimeController {
     @PostMapping("/sys/development/bill/submit")
     public Result<String> submit(@RequestBody BillSaveForm request) {
         return Result.success(service.submit(request));
+    }
+
+    @PostMapping("/sys/development/bill/previewAction")
+    public Result<BillActionResultVO> previewAction(@RequestBody BillExecuteForm request) {
+        return Result.success(service.previewAction(request));
+    }
+
+    @PostMapping("/sys/development/bill/previewBatch")
+    public Result<List<BillActionResultVO>> previewBatch(@RequestBody BillActionBatchForm request) {
+        return Result.success(service.previewBatch(request));
+    }
+
+    @PostMapping("/sys/development/bill/executeBatch")
+    public Result<BillActionBatchVO> executeBatch(@RequestBody BillActionBatchForm request) {
+        return Result.success(service.executeBatch(request));
     }
 
     @PostMapping("/sys/development/bill/execute")

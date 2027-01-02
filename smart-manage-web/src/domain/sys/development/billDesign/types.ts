@@ -27,7 +27,11 @@ export interface BillPlugin {
 export interface DesignCatalog {
   apps: { domain: string; app: string; name: string }[];
   plugins: BillPlugin[];
-  commands?: (Pick<BillPlugin, 'key' | 'name' | 'parameters'> & { writable: string[] })[];
+  commands?: (Pick<BillPlugin, 'key' | 'name' | 'parameters'> & {
+    writable: string[];
+    events: ('command.execute' | 'command.service')[];
+    preparation?: boolean;
+  })[];
 }
 
 export type Draft = WorkspaceOrigin & {

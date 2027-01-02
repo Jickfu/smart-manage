@@ -23,6 +23,15 @@ public class ReportQueryService {
         return tx.query(request);
     }
 
+    /** 模板渲染只接受服务端按当前报表版本重新取到的结果，客户端不能提交打印行或计算值。 */
+    public ReportQueryVO forPrint(ReportForms.Output request) {
+        return tx.output(request.query(), request.version(), "print");
+    }
+
+    public ReportQueryVO forExport(ReportForms.Output request) {
+        return tx.output(request.query(), request.version(), "export");
+    }
+
     public PageData<BillStatistics.Row> details(ReportDetailsForm request) {
         check(request.getGroupKey() != null && request.getVersion() != null && request.getStartDate() != null && request.getEndDate() != null, "请先查询报表再查看明细");
         check(request.getFilters() == null && request.getSortField() == null && request.getSortOrder() == null, "报表明细按业务日期和单据标识倒序排列，不支持额外筛选");

@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { Button, Card, Empty, Flex, Select, Spin, Table, Typography } from 'antd';
+import { Button, Card, Empty, Flex, Select, Spin, Table, Typography, Input } from 'antd';
+import ReportLines from './ReportLines';
+import ReportFilters from './ReportFilters';
+import { ReportOutputActions } from '../billPrint/ReportOutputActions';
 import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
 import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
@@ -43,7 +46,7 @@ function ReportContent({
   const feedback = useOperationFeedback();
   const [filter, setFilter] = useState<ReportFilter>(initial);
   const [group, setGroup] = useState<{ key: string; version: number }>();
-  const { data, error, refreshing, refresh, denied, recheck } = useReport(
+  const { data, error, refreshing, refresh, denied, recheck, canPrint, canExport } = useReport(
     { reportKey, ...filter },
     active,
   );
@@ -94,12 +97,54 @@ function ReportContent({
             )}
             onChange={(status) => change({ ...filter, status })}
           />
+          {data?.table && (
+            <Input.Search
+              key={filter.keyword ?? ''}
+              aria-label="搜索明细"
+              maxLength={120}
+              className="sm-report-keyword"
+              defaultValue={filter.keyword}
+              allowClear
+              placeholder="单号或输出列内容"
+              onSearch={(keyword) => change({ ...filter, keyword: keyword.trim() || undefined })}
+            />
+          )}
+          {definition?.lines?.mode === 'PROGRESS' && (
+            <Select
+              aria-label="行进度"
+              className="sm-report-status"
+              allowClear
+              placeholder="全部进度"
+              value={filter.progress}
+              options={[
+                { value: 'OPEN', label: '待执行' },
+                { value: 'DONE', label: '已完成' },
+              ]}
+              onChange={(progress) => change({ ...filter, progress })}
+            />
+          )}
           <Button disabled={refreshing} onClick={() => change({})}>
             恢复默认
           </Button>
           <Button type="primary" loading={refreshing} onClick={refresh}>
             刷新
           </Button>
+          {data && (
+            <ReportOutputActions
+              canPrint={canPrint}
+              canExport={canExport}
+              target={{
+                key: reportKey,
+                version: data.version,
+                purpose: 'REPORT',
+                report: {
+                  version: data.version,
+                  query: { reportKey, ...filter, startDate: data.startDate, endDate: data.endDate },
+                },
+              }}
+            />
+          )}
+          {data?.table && <ReportFilters result={data} filter={filter} change={change} />}
           {!!definition?.statuses.length && (
             <Typography.Text type="secondary">
               限定状态　{definition.statuses.map(statusName).join('、')}
@@ -119,7 +164,11 @@ function ReportContent({
             ) : (
               <HomeMetrics
                 items={[
-                  { label: '单据数', value: summary.count, status: 'processing' },
+                  {
+                    label: data.table ? '明细行数' : '单据数',
+                    value: summary.count,
+                    status: 'processing',
+                  },
                   ...(definition.fieldId
                     ? [{ label: totalLabel(definition), value: displayTotal(summary.total) }]
                     : []),
@@ -152,7 +201,11 @@ function ReportContent({
                         </Button>
                       ),
                     },
-                    { title: '单据数', dataIndex: 'count', align: 'right' },
+                    {
+                      title: data.table ? '明细行数' : '单据数',
+                      dataIndex: 'count',
+                      align: 'right',
+                    },
                     {
                       title: totalLabel(definition),
                       dataIndex: 'total',
@@ -166,7 +219,16 @@ function ReportContent({
               </Card>
             </div>
           )}
-          {group &&
+          {data.table && (
+            <ReportLines
+              result={data}
+              key={data.version}
+              group={group?.version === data.version ? group.key : undefined}
+              clear={() => setGroup(undefined)}
+            />
+          )}
+          {!data.table &&
+            group &&
             group.version === data.version &&
             summary.groups.some((item) => item.key === group.key) && (
               <ReportDetails

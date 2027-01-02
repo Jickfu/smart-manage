@@ -61,7 +61,7 @@ class ConversionResponseTests {
         var receipt = new PushReceiptVO(option.targetKey(), option.targetName(), id, "T001", true, false);
         assertEquals(expected, mapper.readTree(mapper.writeValueAsString(receipt)).get("id").stringValue());
         var links = List.of(new PushRelationVO.Row("源分录", id, "目标分录", id, false, "2.5", "3.000001"));
-        var relation = new PushRelationVO("DOWNSTREAM", option.targetKey(), option.targetName(), id, "T001", true, false, option.name(), 2, date.atStartOfDay(), links);
+        var relation = new PushRelationVO("DOWNSTREAM", option.targetKey(), option.targetName(), id, "T001", true, false, option.name(), 2, date.atStartOfDay(), links, id);
         var downstream = mapper.readTree(mapper.writeValueAsString(relation));
         assertEquals(expected, downstream.get("id").stringValue());
         assertEquals(expected, downstream.at("/rows/0/sourceRowId").stringValue());

@@ -114,6 +114,7 @@ final class BillChecks {
         check("head".equals(head.key()) && "Flex".equals(model.layout().type()), "单据必须有主实体和根容器");
         Set<String> header = new HashSet<>(head.fields().stream().map(Field::id).toList());
         check(new HashSet<>(model.listFields()).size() == model.listFields().size() && header.containsAll(model.listFields()), "列表只能引用不重复的单头字段");
+        BillEntryLinks.definition(model);
         BillListChecks.validate(model, complete);
         BillNumbers.validate(model);
         BillAttachments.validate(model);
@@ -218,6 +219,7 @@ final class BillChecks {
             for (var field : entity.fields()) {
                 businessKey(field.key(), keys);
                 physical(field.column(), columns);
+                check(entity.parentEntryId() == null || !"parent_row_id".equals(field.column()), "子分录不能占用父行标识列");
                 check(name(field.name()), "字段名称不合法");
                 range(field.maxLength(), 1, 4000, "文本长度");
                 range(field.precision(), 1, 18, "总精度");

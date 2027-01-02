@@ -14,7 +14,20 @@ public record PushOptionVO(
         @Schema(description = "目标单据名称") String targetName,
         @Schema(description = "是否允许重复下推") boolean allowRepeat,
         @Schema(description = "是否配置保存时累计反写") boolean hasWriteback,
-        @Schema(description = "按源行限制数量的分录，空集合表示整单下推") List<QuantityEntry> quantityEntries) {
+        @Schema(description = "按源行限制数量的分录，空集合表示整单下推") List<QuantityEntry> quantityEntries,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) @Schema(description = "需按组确认的分配信息") Distribution distribution) {
+    public PushOptionVO(long ruleId, int publishedVersion, String name, String targetKey, String targetName, boolean allowRepeat, boolean hasWriteback, List<QuantityEntry> quantityEntries) {
+        this(ruleId, publishedVersion, name, targetKey, targetName, allowRepeat, hasWriteback, quantityEntries, null);
+    }
+    @Schema(description = "运行时分配项")
+    public record Distribution(@Schema(description = "允许追加") boolean append, @Schema(description = "可指定原明细合入") boolean merge, @Schema(description = "目标定义版本") int targetVersion,
+            @Schema(description = "分配参数") List<Parameter> parameters) {
+    }
+
+    @Schema(description = "按目标字段声明的参数")
+    public record Parameter(@Schema(description = "稳定标识") String fieldId, @Schema(description = "名称") String name,
+            @Schema(description = "类型") String type, @Schema(description = "作用域") String scope) {
+    }
 
     @Schema(description = "绑定源数量和目标数量的逐行转换")
     public record QuantityEntry(

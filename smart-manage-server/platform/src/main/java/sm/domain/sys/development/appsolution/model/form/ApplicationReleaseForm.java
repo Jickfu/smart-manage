@@ -28,7 +28,7 @@ public record ApplicationReleaseForm(
 
     @Schema(description = "资源类型")
     public enum Kind {
-        BILL, RULE, REPORT, HOME, FLOW
+        BILL, RULE, REPORT, HOME, FLOW, PRINT
     }
 
     @Schema(description = "资源处理方式")

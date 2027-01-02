@@ -25,7 +25,7 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     int protect(long pushId, List<String> fields);
 
     @Select("""
-        SELECT field.field_id FROM t_sys_bill_push relation
+        SELECT DISTINCT field.field_id FROM t_sys_bill_push relation
         JOIN t_sys_bill_push_field field ON field.push_id=relation.id
         WHERE relation.target_key=#{objectKey} AND relation.target_id=#{id} AND relation.deleted_at IS NULL
         ORDER BY field.field_id
@@ -109,12 +109,12 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     @Select("""
         <script>
         SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
-        FROM t_sys_bill_conversion rule
+        FROM (
+            SELECT id,published_version,number FROM t_sys_bill_conversion WHERE target_key=#{targetKey}
+            <if test="ruleId != null">AND id=#{ruleId} AND published_version=#{version} FOR SHARE</if>
+        ) rule
         JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
-        WHERE rule.target_key=#{targetKey}
-        <if test="ruleId != null">AND rule.id=#{ruleId} AND rule.published_version=#{version}</if>
         ORDER BY rule.number
-        <if test="ruleId != null">FOR SHARE OF rule</if>
         </script>
         """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
@@ -122,10 +122,11 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
 
     @Select("""
         SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
-        FROM t_sys_bill_conversion rule
+        FROM (
+            SELECT id,published_version,number FROM t_sys_bill_conversion
+            WHERE id=#{ruleId} AND source_key=#{sourceKey} AND published_version=#{version} FOR SHARE
+        ) rule
         JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
-        WHERE rule.id=#{ruleId} AND rule.source_key=#{sourceKey} AND rule.published_version=#{version}
-        FOR SHARE OF rule
         """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     Release published(long ruleId, int version, String sourceKey);
@@ -176,9 +177,9 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
         """)
     List<BillPushEntity> relations(long orgId, String objectKey, long id);
 
-    @Select("SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND target_key=#{objectKey} AND target_id=#{id} AND deleted_at IS NULL FOR UPDATE")
+    @Select("SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND target_key=#{objectKey} AND target_id=#{id} AND deleted_at IS NULL ORDER BY source_key,source_id,rule_id,id FOR UPDATE")
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    BillPushEntity lockIncoming(long orgId, String objectKey, long id);
+    List<BillPushEntity> lockIncoming(long orgId, String objectKey, long id);
 
     @Select("SELECT EXISTS(SELECT 1 FROM t_sys_bill_push WHERE org_id=#{orgId} AND source_key=#{objectKey} AND source_id=#{id} AND deleted_at IS NULL)")
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
@@ -270,4 +271,69 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
         WHERE push_id=#{pushId} AND source_field=#{previous.sourceField} AND contribution=#{previous.contribution}
         """)
     int adjust(long pushId, Contribution previous, BigDecimal amount);
+
+    record Batch(long id, String fingerprint) {
+    }
+
+    record ResultGroup(long id, String targetKey, long targetId) {
+    }
+
+    record Allocation(long allocationId, long pushId, long ruleId, String sourceKey, long sourceId, String sourceEntry, long sourceRowId,
+            String targetKey, long targetId, String targetEntry, long targetRowId, String sourceQuantityField, String targetQuantityField,
+            BigDecimal original, BigDecimal quantity, boolean billDeleted, boolean rowDeleted) {
+    }
+
+    @Select("SELECT id,fingerprint FROM t_sys_bill_push_request WHERE org_id=#{orgId} AND create_user=#{userId} AND request_id=#{requestId}")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Batch batch(long orgId, long userId, String requestId);
+
+    @Insert("INSERT INTO t_sys_bill_push_request (id,org_id,create_user,request_id,fingerprint) VALUES(#{id},#{orgId},#{userId},#{requestId},#{fingerprint})")
+    int insertRequest(long id, long orgId, long userId, String requestId, String fingerprint);
+
+    @Insert("""
+        INSERT INTO t_sys_bill_push_group(id,parent_id,sort,target_key,target_id,target_version,appended)
+        VALUES (#{id},#{parent},#{sort},#{key},#{target},#{version},#{appended})
+        """)
+    int insertGroup(long id, long parent, int sort, String key, long target, int version, boolean appended);
+
+    @Select("SELECT id,target_key,target_id FROM t_sys_bill_push_group WHERE parent_id=#{parent} ORDER BY sort")
+    List<ResultGroup> resultGroups(long parent);
+
+    @Select("""
+        <script>
+        SELECT b.allocation_id,a.id AS push_id,a.rule_id,a.source_key,a.source_id,b.source_entry,b.source_row_id,
+               a.target_key,a.target_id,b.target_entry,b.target_row_id,b.source_quantity_field,b.target_quantity_field,
+               b.original_quantity AS original,b.quantity,a.deleted_at IS NOT NULL AS bill_deleted,b.deleted_at IS NOT NULL AS row_deleted
+          FROM t_sys_bill_push a JOIN t_sys_bill_push_row b ON a.id=b.push_id
+         WHERE a.org_id=#{orgId}
+         <choose>
+          <when test="targetId != null">
+            AND a.target_key=#{key} AND a.target_id=#{targetId} AND a.deleted_at IS NULL AND b.deleted_at IS NULL
+          </when>
+          <otherwise>
+            AND a.source_key=#{key} AND a.rule_id=#{ruleId} AND b.source_entry=#{entry}
+            AND a.source_id=ANY(#{sources,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+          </otherwise>
+         </choose>
+         ORDER BY a.source_key,a.source_id,a.rule_id,a.id,b.allocation_id
+        <if test="targetId == null">LIMIT 5001</if>
+        </script>
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<Allocation> allocations(long orgId, String key, Long targetId, Long ruleId, String entry, Long[] sources);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM t_sys_bill_push head
+          JOIN t_sys_bill_push_amount amount ON head.id=amount.push_id
+         WHERE head.org_id=#{orgId} AND head.target_key=#{key} AND head.target_id=#{id}
+           AND head.deleted_at IS NULL)
+        """)
+    boolean hasContributions(long orgId, String key, long id);
+
+    @Select("""
+        SELECT head.id FROM t_sys_bill_push head
+        JOIN t_sys_bill_push_group grouped ON grouped.id=head.batch_group_id
+        WHERE grouped.parent_id=#{parent} ORDER BY head.id
+        """)
+    List<Long> requestLinks(long parent);
 }

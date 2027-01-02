@@ -21,5 +21,10 @@ public interface BillActionHandler {
 
     Definition definition();
 
+    /** 仅无副作用的计算允许参加操作预览，既有扩展须显式声明。 */
+    default boolean supportsPreparation() {
+        return false;
+    }
+
     Map<String, Object> apply(Context context);
 }

@@ -103,7 +103,7 @@ final class BillFieldSecurity {
         var entries = new LinkedHashMap<String, List<BillRecordVO.Row>>();
         record.entries().forEach((key, rows) -> {
             var fields = denied.get(key);
-            entries.put(key, rows.stream().map(row -> new BillRecordVO.Row(row.id(), allowed(row.values(), fields), allowed(row.labels(), labels.get(key)))).toList());
+            entries.put(key, rows.stream().map(row -> new BillRecordVO.Row(row.id(), allowed(row.values(), fields), allowed(row.labels(), labels.get(key)), row.parentRowId())).toList());
         });
         return new BillRecordVO(record.id(), record.version(), record.number(), record.bizDate(), record.billStatus(), allowed(record.values(), denied.get("head")), entries,
                 allowed(record.labels(), labels.get("head")), record.currentInstanceId(), record.enabled(), record.parentId(), record.attachments(),

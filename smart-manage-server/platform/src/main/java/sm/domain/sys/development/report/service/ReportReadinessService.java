@@ -24,6 +24,8 @@ import static sm.domain.sys.development.report.service.ReportChecks.check;
 public class ReportReadinessService {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
+    private final ReportLines lines;
+    private final sm.domain.sys.development.billdesign.service.BillObjectCatalogService catalog;
 
     public record Release(String key, String name, String id, Long featureId, int version, ReportDefinition definition) {
         public boolean allowed(boolean administrator, Set<String> grants) {
@@ -51,6 +53,10 @@ public class ReportReadinessService {
         check(release.featureId() != null, "缺少报表功能登记");
         ReportChecks.validate(model);
         PublishedPages.verifyReport(jdbc, release.key(), appId, release.featureId());
+        if (model.lines() != null) {
+            ReportChecks.bind(model, catalog.describe(model.objectKey()));
+            lines.binding(model);
+        }
         return ReportChecks.spec(model);
     }
 

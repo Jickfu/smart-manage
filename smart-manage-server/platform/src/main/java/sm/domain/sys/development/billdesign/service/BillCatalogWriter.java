@@ -34,7 +34,7 @@ class BillCatalogWriter {
     private static List<String> actions(BillDefinitionForm model) {
         return model.hasMasterData()
                 ? List.of("listPage", "detail", "save", "enable", "disable", "reference", "import", "export")
-                : List.of("listPage", "detail", "save", "submit", "delete", "import", "export");
+                : List.of("listPage", "detail", "save", "submit", "delete", "import", "export", "print");
     }
 
     List<BillCatalogVO.App> apps() {
@@ -127,7 +127,7 @@ class BillCatalogWriter {
 
     long register(BillDefinitionForm model, long appId, Long previous, BillDefinitionForm installed, long actor) {
         var labels = new LinkedHashMap<String, String>();
-        actions(model).forEach(action -> labels.put(action, ACTIONS.get(action)));
+        actions(model).forEach(action -> labels.put(action, "print".equals(action) ? "打印" : ACTIONS.get(action)));
         long featureId = PublishedPages.registerBill(jdbc, model.objectKey(), model.name(), appId, previous,
                 installed == null ? null : installed.name(), actor, labels);
         updateCommands(installed, model, featureId, actor);
@@ -181,7 +181,9 @@ class BillCatalogWriter {
             if (previous == null) {
                 check(!occupied.contains(prefix + command.permission()), "操作编码已被使用或已退役：" + command.id());
             } else {
-                check(Objects.equals(previous.handler(), command.handler()) && Objects.equals(previous.bindings(), command.bindings()), "已发布操作的处理器与参数不能改绑，请使用新编码：" + command.name());
+                check(Objects.equals(previous.handler(), command.handler()) && Objects.equals(previous.bindings(), command.bindings())
+                        && Objects.equals(previous.steps(), command.steps()) && Objects.equals(previous.batchMode(), command.batchMode())
+                        && Objects.equals(previous.notifyAfterCommit(), command.notifyAfterCommit()), "已发布操作的处理器与参数不能改绑，请使用新编码：" + command.name());
             }
         }
     }

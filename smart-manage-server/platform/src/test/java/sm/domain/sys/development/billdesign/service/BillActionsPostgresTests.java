@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import sm.domain.sys.development.billdesign.model.form.BillActionBatchForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
@@ -55,6 +56,57 @@ class BillActionsPostgresTests extends BillConversionFixture {
             var conflict = assertThrows(BizException.class, () -> designs.plan(new BillDesignForm(KEY, draft.version(), null)));
             assertThat(conflict.getMsg()).contains("已退役", "trim");
         });
+    }
+
+    @Test
+    void groupExecutionRecordsOnlyCommittedNotificationsAndRedactsParameters() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            String model = BillActionsTests.MODEL.replace("\"handler\":", "\"batchMode\":\"GROUP\",\"notifyAfterCommit\":true,\"handler\":");
+            publishDesign("{\"schemaVersion\":11,\"definition\":" + model + "}", false);
+            var service = context.getBean(BillRuntimeService.class);
+            long id = Long.parseLong(service.save(new BillSaveForm(KEY, 1, 1L, null, null, LocalDate.of(2030, 1, 1),
+                    Map.of("reason", "出差    私有参数"), Map.of(), UUID.randomUUID())));
+            var query = new BillCommandForm(KEY, 1, id, null);
+            var before = service.detail(query);
+            var preview = service.previewAction(new BillExecuteForm(KEY, 1, 1L, id, before.version(), "trim"));
+            assertThat(preview.changes()).hasSize(1);
+            assertThat(service.detail(query).version()).isEqualTo(before.version());
+            assertThat(context.getBean(BillDesignService.class).recentExecutions(Map.of(KEY, 1))).isEmpty();
+            long other = Long.parseLong(service.save(new BillSaveForm(KEY, 1, 1L, null, null, LocalDate.of(2030, 1, 2),
+                    Map.of("reason", "出差   另一张 私有参数"), Map.of(), UUID.randomUUID())));
+            var otherQuery = new BillCommandForm(KEY, 1, other, null);
+            var batch = new BillActionBatchForm(KEY, 1, 1L, "trim", "GROUP", List.of(
+                    new BillActionBatchForm.Item(other, service.detail(otherQuery).version()), new BillActionBatchForm.Item(id, before.version())));
+            var result = service.executeBatch(batch);
+            assertThat(result.records()).extracting(row -> row.id()).containsExactly(other, id);
+            assertThat(service.detail(otherQuery).values()).containsEntry("reason", "出差 另一张 私有参数");
+            assertThat(service.detail(query).values()).containsEntry("reason", "出差 私有参数");
+            var designs = context.getBean(BillDesignService.class);
+            var executions = designs.recentExecutions(Map.of(KEY, 1));
+            assertThat(executions).hasSize(2).allSatisfy(execution -> {
+                assertThat(execution.delivery()).isEqualTo("PENDING");
+                assertThat(execution.phases()).hasSize(1);
+                assertThat(json.writeValueAsString(execution)).doesNotContain("私有参数");
+            });
+            assertThat(executions).extracting(item -> item.executionId()).containsExactlyInAnyOrder(
+                    result.records().getFirst().executionId(), result.records().getLast().executionId());
+            // 同连接内只验证领取 SQL 和超时回执，不触发投递。整个外层事务回滚后没有可领取的通知。
+            var tasks = context.getBean(BillExecutionTxService.class);
+            var first = tasks.claim();
+            var second = tasks.claim();
+            assertThat(first.executionId()).isNotEqualTo(second.executionId());
+            assertThat(tasks.claim()).isNull();
+            jdbc.update("UPDATE t_sys_bill_operation_execution SET next_attempt=localtimestamp WHERE execution_id=?", first.executionId());
+            var retry = tasks.claim();
+            assertThat(retry.executionId()).isEqualTo(first.executionId());
+            assertThat(retry.attempts()).isEqualTo(2);
+            tasks.finish(first, null);
+            tasks.finish(retry, "投递失败");
+            tasks.finish(second, null);
+            assertThat(designs.recentExecutions(Map.of(KEY, 1))).extracting(item -> item.delivery()).containsExactlyInAnyOrder("PENDING", "SENT");
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_operation_execution WHERE object_key=?", Integer.class, KEY)).isZero();
     }
 
     @Test

@@ -22,6 +22,17 @@ export function encodePackage(definition: BillDefinition) {
 
 function designVersion(definition: BillDefinition) {
   if (
+    definition.commands?.some(
+      (command) =>
+        command.handler === 'fillRemaining.v1' ||
+        command.batchMode != null ||
+        command.notifyAfterCommit != null ||
+        command.steps != null,
+    )
+  )
+    return 11;
+  if (definition.entities.some((entity) => entity.parentEntryId != null)) return 10;
+  if (
     usesPropertyFilters(definition) ||
     definition.entities.some((entity) =>
       entity.fields.some((field) => {
@@ -286,6 +297,10 @@ function inspectDefinition(
       typeof entity.name !== 'string' ||
       !safeKey(entity.key) ||
       typeof entity.tableName !== 'string' ||
+      (entity.parentEntryId != null &&
+        (typeof entity.parentEntryId !== 'string' || !entities.has(entity.parentEntryId))) ||
+      (entity.parentQuantityFieldId != null && typeof entity.parentQuantityFieldId !== 'string') ||
+      (entity.quantityFieldId != null && typeof entity.quantityFieldId !== 'string') ||
       !Array.isArray(entity.fields) ||
       entity.fields.length > 100
     )

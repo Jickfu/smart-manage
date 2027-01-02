@@ -16,6 +16,8 @@ import {
 import type { BillDefinition } from '../billRuntime/types';
 import { dirty, edit, openDraft, step, savedEditor } from './history';
 import { decodePackage, encodePackage, previewError, readableDefinition } from './transfer';
+import { checkCommands, matchesInput, serviceInputs } from './commands';
+import type { DesignCatalog } from './types';
 
 function travel() {
   return newDefinition('demo.office', 'travel', '出差申请', 't_demo_travel');
@@ -134,6 +136,99 @@ const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
 
 describe('单据设计器命令', () => {
+  it('操作服务可选择单选资料的基础属性，拒绝失效属性、跨实体输出和未使用的服务结果', () => {
+    const model = travel();
+    const head = model.entities[0]!;
+    head.fields.push(
+      { id: 'reason', key: 'reason', name: '事由', type: 'TEXT' },
+      { id: 'owner', key: 'owner', name: '经办人', type: 'USER' },
+      { id: 'remark', key: 'remark', name: '备注', type: 'TEXT' },
+      { id: 'users', key: 'users', name: '相关人员', type: 'MULTI_REFERENCE', target: 'USER' },
+    );
+    const services: DesignCatalog = {
+      ...catalog,
+      commands: [
+        {
+          key: 'normalizeText.v1',
+          name: '整理',
+          parameters: [{ key: 'text', name: '文本', types: ['TEXT'] }],
+          events: ['command.execute'],
+          writable: ['text'],
+        },
+        {
+          key: 'assignText.v1',
+          name: '赋值',
+          parameters: [{ key: 'value', name: '取值', types: ['TEXT'] }],
+          events: ['command.service'],
+          writable: ['value'],
+        },
+      ],
+    };
+    model.commands = [
+      {
+        id: 'trim',
+        name: '整理',
+        enabled: true,
+        operation: 'custom',
+        positions: ['list'],
+        handler: 'normalizeText.v1',
+        bindings: { text: 'reason' },
+        steps: [
+          {
+            id: 'read',
+            entityId: head.id,
+            handler: 'assignText.v1',
+            inputs: { value: { kind: 'FIELD', source: 'owner', property: 'name' } },
+            outputs: {},
+          },
+          {
+            id: 'write',
+            entityId: head.id,
+            handler: 'assignText.v1',
+            inputs: { value: { kind: 'OUTPUT', source: 'read.value' } },
+            outputs: { value: 'remark' },
+          },
+        ],
+      },
+    ];
+    const command = model.commands[0]!;
+    const [read, write] = command.steps!;
+    const options = serviceInputs(model, command, services, read!, 0, 'TEXT').map(
+      (item) => item.input,
+    );
+    expect(options.filter((item) => item.source === 'owner').map((item) => item.property)).toEqual([
+      'id',
+      'number',
+      'name',
+    ]);
+    expect(options.some((item) => item.source === 'users')).toBe(false);
+    expect(
+      matchesInput(
+        { kind: 'CONTEXT', source: 'userId' },
+        JSON.parse('{"kind":"CONTEXT","source":"userId","property":null}'),
+      ),
+    ).toBe(true);
+    expect(checkCommands(model, services)).toBeUndefined();
+    read!.inputs.value!.property = 'missing';
+    expect(checkCommands(model, services)).toContain('来源类型或执行范围');
+    read!.inputs.value!.property = 'number';
+    model.entities.push({
+      id: 'items',
+      key: 'items',
+      name: '明细',
+      fields: [{ id: 'note', key: 'note', name: '明细说明', type: 'TEXT' }],
+    });
+    write!.entityId = 'items';
+    write!.outputs.value = 'note';
+    expect(checkCommands(model, services)).toContain('同一实体');
+    write!.entityId = head.id;
+    write!.outputs.value = 'owner';
+    expect(checkCommands(model, services)).toContain('输出字段');
+    write!.outputs.value = 'remark';
+    write!.inputs.value = { kind: 'CONTEXT', source: 'userId' };
+    expect(checkCommands(model, services)).toContain('后续步骤');
+  });
+
   it('新增可空字段的回填在修改标题后仍保留，删除字段与撤销同步更新声明', () => {
     const installed = travel();
     const { definition, selected } = add(installed, text);
@@ -179,6 +274,49 @@ describe('单据设计器命令', () => {
     model.operations = ['save'];
     model.commands = model.commands.filter((item) => item.operation !== 'submit');
     expect(labels()).toEqual(['保存', '整理文本', '退出']);
+  });
+
+  it('格式 11 保留操作服务顺序和反馈，拒绝无效参数与标准命令附加服务', () => {
+    const model = add(travel(), text).definition;
+    const head = model.entities[0]!;
+    model.commands = [
+      {
+        id: 'trim',
+        enabled: true,
+        name: '整理',
+        operation: 'custom',
+        positions: ['list'],
+        handler: 'normalizeText.v1',
+        bindings: { text: head.fields[0]!.id },
+        batchMode: 'EACH',
+        notifyAfterCommit: true,
+        steps: [
+          {
+            id: 'prepare',
+            handler: 'assignText.v1',
+            entityId: head.id,
+            inputs: { value: { kind: 'CONTEXT', source: 'userId' } },
+            outputs: {},
+          },
+        ],
+      },
+    ];
+    const file = encodePackage(model);
+    expect(JSON.parse(file).schemaVersion).toBe(11);
+    expect(decodePackage(file)).toEqual(model);
+    expect(decodePackage(file.replace('CONTEXT', 'SCRIPT'))).toBeUndefined();
+    expect(decodePackage(file.replace('CONTEXT', 'LITERAL'))).toBeUndefined();
+    model.commands = [
+      {
+        id: 'remove',
+        name: '删除',
+        enabled: true,
+        operation: 'delete',
+        positions: ['list'],
+        notifyAfterCommit: true,
+      },
+    ];
+    expect(decodePackage(encodePackage(model))).toBeUndefined();
   });
 
   it('操作和控件事件要求新格式，拒绝不支持的位置或参数类型', () => {

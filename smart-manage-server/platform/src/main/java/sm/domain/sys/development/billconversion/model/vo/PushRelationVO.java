@@ -18,7 +18,7 @@ public record PushRelationVO(
         @Schema(description = "下推时的规则名称") String ruleName,
         @Schema(description = "下推时的规则发布版本") int publishedVersion,
         @Schema(description = "下推时间") LocalDateTime createdAt,
-        @Schema(description = "逐行转换的明细关系") List<Row> rows) {
+        @Schema(description = "逐行转换的明细关系") List<Row> rows, @Schema(description = "单次关联标识") @JsonFormat(shape = JsonFormat.Shape.STRING) long relationId) {
     @Schema(description = "下推明细关联")
     public record Row(
             @Schema(description = "源分录名称") String sourceEntryName,

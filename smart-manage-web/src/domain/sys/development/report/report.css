@@ -7,6 +7,14 @@
   padding: 10px;
   gap: 10px;
 }
+.sm-report-keyword {
+  width: 230px;
+}
+.sm-report-terms {
+  width: min(360px, 78vw);
+  max-height: 55vh;
+  overflow: auto;
+}
 .sm-report-status {
   width: 152px;
 }

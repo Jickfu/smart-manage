@@ -58,26 +58,7 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
 
     ConversionPlugin.Receipt record(PushExecution.Origin request, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Map<String, List<Long>> sources,
             BillDraftReceipt receipt, BillDocument created, Map<String, Map<Long, BigDecimal>> selected) {
-        var relation = new BillPushEntity();
-        relation.setOrgId(request.orgId());
-        relation.setCreateUser(request.userId());
-        relation.setWorkflowInstanceId(request.workflowInstanceId());
-        relation.setRequestId(request.requestId());
-        relation.setRuleId(request.ruleId());
-        relation.setPublishedVersion(request.publishedVersion());
-        relation.setSourceKey(snapshot.source().objectKey());
-        relation.setSourceId(source.header().id());
-        relation.setSourceVersion(source.header().version());
-        relation.setBusinessDate(request.businessDate());
-        relation.setTargetKey(snapshot.target().objectKey());
-        relation.setTargetId(receipt.id());
-        relation.setTargetNumber(created.header().number());
-        relation.setVersion(0);
-        check(mapper.insert(relation) == 1, "下推关联保存失败");
-        long pushId = relation.getId();
-        if (!receipt.lockedFields().isEmpty()) {
-            check(mapper.protect(pushId, receipt.lockedFields()) == receipt.lockedFields().size(), "保存下推字段保护失败");
-        }
+        long pushId = register(request, source, snapshot, created, receipt.lockedFields(), null);
         List<Row> links = new ArrayList<>();
         for (var detail : plan.details().values()) {
             if (detail.rows() == null) {
@@ -156,29 +137,29 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
     public void saved(BillMutation mutation) {
         long orgId = mutation.orgId();
         quantities.verifySource(mutation);
-        var relation = mapper.lockIncoming(orgId, mutation.objectKey(), mutation.id());
-        if (relation != null) {
+        var incoming = mapper.lockIncoming(orgId, mutation.objectKey(), mutation.id());
+        var shared = quantities.shared(incoming);
+        for (var relation : incoming) {
             adjust(relation, mutation);
-            updateRows(relation, mutation.rowIds());
+            updateRows(relation, mutation.rowIds(), shared);
         }
     }
 
     @Override
     public void deleting(String objectKey, long id, long orgId) {
         check(!mapper.hasDownstream(orgId, objectKey, id), "单据仍有有效下游，请先处理下游单据");
-        var relation = mapper.lockIncoming(orgId, objectKey, id);
-        if (relation != null) {
+        for (var relation : mapper.lockIncoming(orgId, objectKey, id)) {
             adjust(relation, null);
-            updateRows(relation, Set.of());
+            updateRows(relation, Set.of(), Map.of());
             check(mapper.markDeleted(relation.getId(), relation.getVersion(), user.getUserId()) == 1, "下推关系已变化，请刷新后重试");
         }
     }
 
-    private void updateRows(BillPushEntity relation, Set<Long> retained) {
+    private void updateRows(BillPushEntity relation, Set<Long> retained, Map<Long, BigDecimal> shared) {
         long pushId = relation.getId();
         var links = mapper.rows(pushId);
         // 单头反写可能锁定源单，必须先处理单头再取得额度锁，不能与下推按逆序加锁。
-        quantities.adjust(relation, links, retained);
+        quantities.adjust(relation, links, retained, shared);
         var removed = links.stream().filter(row -> !row.deleted() && !retained.contains(row.targetRowId())).map(Row::targetRowId).toList();
         if (!removed.isEmpty()) {
             check(mapper.detach(pushId, removed) == removed.size(), "下推明细关联已变化，请刷新后重试");
@@ -211,5 +192,30 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
         check(field != null && !field.accumulator() && Set.of("INTEGER", "DECIMAL").contains(field.type()) && values.containsKey(field.key()), "无法读取原反写绑定的数值字段");
         var value = values.get(field.key());
         return value == null ? BigDecimal.ZERO : new BigDecimal(value.toString());
+    }
+
+    long register(PushExecution.Origin request, BillDocument source, ConversionSnapshot snapshot, BillDocument created, List<String> lockedFields, Long groupId) {
+        var relation = new BillPushEntity();
+        relation.setBatchGroupId(groupId);
+        relation.setOrgId(request.orgId());
+        relation.setCreateUser(request.userId());
+        relation.setWorkflowInstanceId(request.workflowInstanceId());
+        relation.setRequestId(request.requestId());
+        relation.setRuleId(request.ruleId());
+        relation.setPublishedVersion(request.publishedVersion());
+        relation.setSourceKey(snapshot.source().objectKey());
+        relation.setSourceId(source.header().id());
+        relation.setSourceVersion(source.header().version());
+        relation.setBusinessDate(request.businessDate());
+        relation.setTargetKey(snapshot.target().objectKey());
+        relation.setTargetId(created.header().id());
+        relation.setTargetNumber(created.header().number());
+        relation.setVersion(0);
+        check(mapper.insert(relation) == 1, "下推关联保存失败");
+        long pushId = relation.getId();
+        if (!lockedFields.isEmpty()) {
+            check(mapper.protect(pushId, lockedFields) == lockedFields.size(), "保存下推字段保护失败");
+        }
+        return pushId;
     }
 }

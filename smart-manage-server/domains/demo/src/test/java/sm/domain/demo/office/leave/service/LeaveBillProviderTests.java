@@ -125,9 +125,9 @@ class LeaveBillProviderTests {
             login.when(() -> StpUtil.hasPermission(LeavePermission.SAVE)).thenReturn(permission);
             var result = target.lookup(Set.of(1L, 2L, 3L, 4L));
             assertThat(result).containsOnlyKeys(1L, 2L, 3L)
-                    .containsEntry(1L, new BillLookup.Item("LV1", permission && inScope))
-                    .containsEntry(2L, new BillLookup.Item("LV2", false))
-                    .containsEntry(3L, new BillLookup.Item("LV3", false));
+                    .containsEntry(1L, new BillLookup.Item("LV1", permission && inScope, "A"))
+                    .containsEntry(2L, new BillLookup.Item("LV2", false, "A"))
+                    .containsEntry(3L, new BillLookup.Item("LV3", false, "B", true));
         }
         ArgumentCaptor<LambdaQueryWrapper<LeaveEntity>> query = ArgumentCaptor.captor();
         verify(mapper).selectList(query.capture());

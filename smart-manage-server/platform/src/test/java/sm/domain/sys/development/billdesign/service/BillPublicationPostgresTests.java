@@ -64,6 +64,7 @@ import sm.domain.sys.development.billdesign.contract.BillWorkflowServices;
 import sm.domain.sys.development.billdesign.contract.BillWriteback;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillExecutionMapper;
 import sm.domain.sys.development.billdesign.mapper.BillFieldAccessMapper;
 import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
@@ -186,7 +187,7 @@ class BillPublicationPostgresTests {
     @BeforeEach
     void setup() throws Exception {
         database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
-                BillResourceMapper.class, BillDesignMapper.class, BillFieldAccessMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class);
+                BillResourceMapper.class, BillDesignMapper.class, BillExecutionMapper.class, BillFieldAccessMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class);
         var session = database.session("mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml",
                 "mapper/sys/base/datascope/RoleDataScopeMapper.xml");
         scopeRules = session.getMapper(RoleDataScopeMapper.class);
@@ -209,6 +210,7 @@ class BillPublicationPostgresTests {
         context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
         context.register(BusinessResourceRegistry.class);
         context.registerBean(UserDataScopeReader.class, () -> (userId, orgId, resource, action) -> new DataScope(false, true, java.util.Set.of(), userId));
+        context.registerBean(BillExecutionMapper.class, () -> session.getMapper(BillExecutionMapper.class));
         context.registerBean(BillFieldAccessMapper.class, () -> session.getMapper(BillFieldAccessMapper.class));
         context.registerBean(BillDesignMapper.class, () -> mapper);
         context.registerBean(CurrentUserContext.class, () -> user);

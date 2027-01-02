@@ -142,22 +142,26 @@ record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry, 
 
     private Expression field(Value value) {
         boolean head = "head".equals(value.scope());
-        check(head || entry != null && entry.id().equals(value.scope()), "仅可读取单头和当前关联的源分录");
-        var fields = head ? source.fields() : entry.fields();
+        var parent = entry == null || entry.parentEntryId() == null
+                ? null
+                : source.entries().stream()
+                        .filter(item -> item.id().equals(entry.parentEntryId()) && item.id().equals(value.scope())).findFirst().orElse(null);
+        check(head || parent != null || entry != null && entry.id().equals(value.scope()), "仅可读取单头和当前关联的源分录及其父行");
+        var fields = head ? source.fields() : parent == null ? entry.fields() : parent.fields();
         var field = fields.stream().filter(candidate -> candidate.id().equals(value.fieldId())).findFirst()
                 .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "源字段不存在或已移除"));
-        String label = (head ? "单头" : entry.name()) + " · " + field.name();
+        String label = (head ? "单头" : parent == null ? entry.name() : parent.name()) + " · " + field.name();
         String property = value.propertyId();
         var type = ConversionType.of(field);
         if (property == null) {
-            return new Expression(type, frame -> new Result(read(head ? frame.document().head() : frame.row().data(), field, null), label));
+            return new Expression(type, frame -> new Result(read(data(frame, head, parent), field, null), label));
         }
         check(!type.multi() && field.referenceProperties().contains(property), "引用属性未公开或来自多选字段");
         if (field.objectRef() != null) {
             for (var projection : field.objectRef().properties()) {
                 if (property.equals(projection.id())) {
                     return new Expression(ConversionType.scalar(projection.type()), frame -> {
-                        var result = read(head ? frame.document().head() : frame.row().data(), field, property);
+                        var result = read(data(frame, head, parent), field, property);
                         if (result != null && "BOOLEAN".equals(projection.type())) {
                             check("true".equals(result) || "false".equals(result), "引用属性的布尔值无效");
                             result = Boolean.valueOf((String) result);
@@ -173,7 +177,7 @@ record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry, 
             case "name" -> "名称";
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "引用属性未公开");
         };
-        return new Expression(TEXT, frame -> new Result(read(head ? frame.document().head() : frame.row().data(), field, property), label + " · " + name));
+        return new Expression(TEXT, frame -> new Result(read(data(frame, head, parent), field, property), label + " · " + name));
     }
 
     private static Object read(BillDocument.Data data, Field field, String property) {
@@ -220,5 +224,17 @@ record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry, 
             String description = signature.name() + "（" + String.join("、", results.stream().map(Result::description).toList()) + "）";
             return new Result(function.apply(results.stream().map(Result::value).toList()), description);
         });
+    }
+
+    private static BillDocument.Data data(Frame frame, boolean head, BillDescriptor.Entry parent) {
+        if (head) {
+            return frame.document().head();
+        }
+        if (parent == null) {
+            return frame.row().data();
+        }
+        return frame.document().entries().getOrDefault(parent.key(), List.of()).stream()
+                .filter(item -> Long.valueOf(item.id()).equals(frame.row().parentRowId())).findFirst()
+                .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "无法读取源分录的父行")).data();
     }
 }

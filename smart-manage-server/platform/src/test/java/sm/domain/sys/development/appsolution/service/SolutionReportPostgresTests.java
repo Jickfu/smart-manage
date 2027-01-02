@@ -11,6 +11,11 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import sm.domain.sys.base.app.model.form.AppSaveForm;
 import sm.domain.sys.base.app.service.AppDevelopmentService;
 import sm.domain.sys.base.menu.service.MenuArrangementService;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Action;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Choice;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Kind;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Mode;
 import sm.domain.sys.development.appsolution.model.form.SolutionDownloadForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionIdForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
@@ -21,6 +26,10 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billprint.contract.PrintDelivery;
+import sm.domain.sys.development.billprint.contract.PrintTemplate;
+import sm.domain.sys.development.billprint.model.form.PrintForms;
+import sm.domain.sys.development.billprint.service.PrintDesignService;
 import sm.domain.sys.development.report.contract.HomeLayout;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
@@ -61,6 +70,39 @@ class SolutionReportPostgresTests extends BillConversionFixture {
             var model = json.readValue(DESIGN.replace("报销单", name), BillDefinitionForm.class);
             var saved = designs.save(new BillDesignForm(BILL, version, model));
             version = designs.publish(new BillDesignForm(BILL, saved.version(), null)).version();
+        }
+    }
+
+    @Test
+    void printDraftIsPublishedAndCopiedAgainstTheActualBillVersion() {
+        try (var permissions = org.mockito.Mockito.mockStatic(cn.dev33.satoken.stp.StpUtil.class)) {
+            permissions.when(() -> cn.dev33.satoken.stp.StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                publishBill();
+                var key = APP + ".expense_print";
+                var definition = new PrintTemplate(key, "费用清单", BILL, 2, "BILL", true, true, "A4", false, 12, 10, 24,
+                        "费用清单", "", "", true, true, false, true, false, List.of("actual"), null, List.of(), null, List.of(), Map.of());
+                context.getBean(PrintDesignService.class).save(new PrintForms.Draft(0, definition));
+                var publication = context.getBean(ApplicationReleaseService.class);
+                var target = "sys.report_copy";
+                for (var mode : List.of(Mode.PUBLISH, Mode.COPY)) {
+                    boolean copy = mode == Mode.COPY;
+                    var app = copy ? target : APP;
+                    var objects = publication.catalog(new ApplicationReleaseForm.Catalog(APP, mode)).items();
+                    var source = objects.stream().filter(item -> item.kind() == Kind.BILL).findFirst().orElseThrow();
+                    var tables = copy ? Map.of("header", "t_sys_report_copy_expense") : source.tables();
+                    var choices = List.of(new Choice(Kind.BILL, BILL, copy ? Action.COPY : Action.REBIND, app + ".expense", tables),
+                            new Choice(Kind.PRINT, key, copy ? Action.COPY : Action.PUBLISH, app + ".expense_print", Map.of()));
+                    var saved = publication.save(new ApplicationReleaseForm(null, null, APP, mode, app, "费用清单副本", choices));
+                    var plan = publication.check(new ApplicationReleaseForm.Check(saved.id(), saved.version()));
+                    assertThat(plan.issues()).isEmpty();
+                    publication.execute(new ApplicationReleaseForm.Execute(plan.id(), plan.version(), UUID.randomUUID().toString()));
+                    var template = context.getBean(PrintDelivery.class).findPublished(app + ".expense_print", false);
+                    assertThat(template.definition().sourceVersion()).isEqualTo(copy ? 1 : 2);
+                    assertThat(template.definition().sourceKey()).isEqualTo(app + ".expense");
+                }
+            });
         }
     }
 

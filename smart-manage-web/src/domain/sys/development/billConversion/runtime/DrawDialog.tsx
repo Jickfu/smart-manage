@@ -5,6 +5,7 @@ import { standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import AppModal from '@/domain/common/component/AppModal';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import type { BillRecord } from '../../billRuntime/types';
 import { billPushApi } from './api';
 import PushDialog from './PushDialog';
 import { billPushKeys } from './queryKeys';
@@ -12,13 +13,14 @@ import type { DrawOption, DrawRule, DrawSource, DrawTarget } from './types';
 
 interface Props extends DrawTarget {
   userId: string;
+  appendTo?: BillRecord;
   onClose: () => void;
 }
 
 interface Selection {
   rule: DrawRule;
   sourceKey: string;
-  source: DrawSource;
+  sources: DrawSource[];
 }
 
 function SourceSelector({
@@ -36,6 +38,7 @@ function SourceSelector({
   const rule = { ...target, ruleId, publishedVersion };
   return (
     <RefSelector<DrawSource>
+      mode={option.grouped ? 'multiple' : 'default'}
       selectorKey={billPushKeys.drawSources(userId, rule)}
       modalTitle={'选择' + sourceName + '（按完整单号搜索）'}
       displayRender={(row) => row.number}
@@ -67,7 +70,8 @@ function SourceSelector({
         </Button>
       }
       onChange={(source) => {
-        if (source && !Array.isArray(source)) onSelect({ rule, sourceKey, source });
+        if (source && (!Array.isArray(source) || source.length))
+          onSelect({ rule, sourceKey, sources: Array.isArray(source) ? source : [source] });
       }}
       footer={({ selectedRecords, cancel, confirm, confirming }) => (
         <>
@@ -90,6 +94,7 @@ function SourceSelector({
 
 function RuleTable({
   targetKey,
+  appendTo,
   expectedOrgId,
   userId,
   onClose,
@@ -106,7 +111,7 @@ function RuleTable({
   return (
     <AppModal
       open
-      title="选单生成 · 选择转换规则"
+      title={appendTo ? '追加选单 · ' + appendTo.number : '选单生成 · 选择转换规则'}
       width={960}
       onCancel={onClose}
       footer={<Button onClick={onClose}>取消</Button>}
@@ -117,7 +122,11 @@ function RuleTable({
         <Table<DrawOption>
           size="small"
           rowKey={(row) => row.ruleId + ':' + row.publishedVersion}
-          dataSource={query.isFetchedAfterMount ? query.data : undefined}
+          dataSource={
+            query.isFetchedAfterMount
+              ? query.data?.filter((item) => !appendTo || item.append)
+              : undefined
+          }
           loading={query.isPending || query.isFetching}
           pagination={{
             pageSize: 8,
@@ -176,7 +185,9 @@ function RuleTable({
 export default function DrawDialog(props: Props) {
   const [selection, setSelection] = useState<Selection>();
   if (!selection) return <RuleTable {...props} onSelect={setSelection} />;
-  const { rule, sourceKey, source } = selection;
+  const { rule, sourceKey, sources } = selection;
+  const source = sources[0]!;
+
   return (
     <PushDialog
       bill={{
@@ -185,7 +196,9 @@ export default function DrawDialog(props: Props) {
         expectedOrgId: rule.expectedOrgId,
       }}
       userId={props.userId}
-      number={source.number}
+      records={sources}
+      appendTo={props.appendTo}
+      number={sources.length > 1 ? sources.length + ' 张源单' : source.number}
       version={source.version}
       draw={rule}
       onBack={() => setSelection(undefined)}

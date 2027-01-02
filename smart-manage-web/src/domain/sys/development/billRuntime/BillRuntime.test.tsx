@@ -33,6 +33,8 @@ vi.mock('./api', () => ({
     detail: vi.fn(),
     save: vi.fn(),
     execute: vi.fn(),
+    previewAction: vi.fn(),
+    executeBatch: vi.fn(),
     submit: vi.fn(),
     approval: vi.fn(),
     referenceOptions: vi.fn(),
@@ -537,6 +539,57 @@ it('按钮复用原生校验和保存，自定义操作只提交已保存记录�
   expect(button('整理文本')?.disabled).toBe(true);
   await click('保存申请');
   expect(billApi.save).toHaveBeenCalledOnce();
+});
+
+it('分录命令先预览父行与变化，确认后仍只提交已保存的记录版本', async () => {
+  const action = {
+    id: 'fill',
+    operation: 'custom' as const,
+    name: '补齐计划',
+    positions: ['edit' as const],
+    preview: true,
+  };
+  cacheDefinition({
+    ...published,
+    definition: { ...definition, commands: [action] },
+    permissions: [...published.permissions, 'command_fill'],
+  });
+  vi.mocked(billApi.previewAction).mockResolvedValue([
+    {
+      id: detail.id,
+      success: true,
+      message: '保存预检通过',
+      changes: [
+        {
+          entity: '交货计划',
+          parentPosition: 2,
+          position: 3,
+          field: '数量',
+          value: '7.5',
+          inserted: true,
+        },
+      ],
+    },
+  ]);
+  vi.mocked(billApi.execute).mockResolvedValue(detail.id);
+  await renderEditor(OperationType.EDIT);
+  await click('补齐计划');
+  expect(billApi.previewAction).toHaveBeenCalledExactlyOnceWith(
+    { ...revision, expectedOrgId: 'org' },
+    [detail],
+    action,
+  );
+  expect(document.body.textContent).toContain('父行 2 / 交货计划第 3 行');
+  expect(billApi.execute).not.toHaveBeenCalled();
+  const confirmButton = [...document.body.querySelectorAll('button')].find(
+    (element) => element.textContent?.replace(/\s/g, '') === '确认执行',
+  );
+  await act(async () => confirmButton!.click());
+  expect(billApi.execute).toHaveBeenCalledExactlyOnceWith(
+    { ...revision, expectedOrgId: 'org' },
+    detail,
+    'fill',
+  );
 });
 
 it('点击前置处理器可以取消写入，补齐字段后才继续', async () => {
@@ -1918,6 +1971,68 @@ it('当前窗口组织与定义组织不一致时阻断新增', async () => {
   await renderEditor(OperationType.ADDNEW);
   expect(container.textContent).toContain('当前组织已变化');
   expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+});
+
+it('逐单预览保留未通过的原因，只对已通过单据发起提交', async () => {
+  const operation = {
+    id: 'fill',
+    name: '补齐计划',
+    operation: 'custom' as const,
+    positions: ['list' as const],
+    preview: true,
+    batchMode: 'EACH' as const,
+  };
+  cacheDefinition({
+    ...published,
+    definition: { ...definition, commands: [operation] },
+    permissions: [...published.permissions, 'command_fill'],
+  });
+  const failed = { ...detail, id: 'other', number: '另一单' };
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    records: [detail, failed],
+    total: 2,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  const ready = {
+    id: detail.id,
+    success: true,
+    message: '预览通过',
+    changes: [{ entity: '计划', position: 1, field: '数量', value: '4', inserted: true }],
+  };
+  vi.mocked(billApi.previewAction).mockResolvedValue([
+    ready,
+    { id: failed.id, success: false, message: '交期缺失', changes: [] },
+  ]);
+  vi.mocked(billApi.executeBatch).mockResolvedValue([
+    { ...ready, message: '已补齐', executionId: 'test-run' },
+  ]);
+  await render(
+    <BillListPage
+      appNumber="office"
+      componentKey={listKey}
+      active
+      title={page.name}
+      tabKey="list"
+    />,
+  );
+  await settle();
+  const selectAll = container.querySelector<HTMLInputElement>('thead input[type="checkbox"]');
+  await act(async () => selectAll!.click());
+  await click('补齐计划');
+  expect(document.body.textContent).toContain('交期缺失');
+  const confirmButton = [...document.body.querySelectorAll('button')].find(
+    (element) => element.textContent?.replace(/\s/g, '') === '确认执行',
+  );
+  await act(async () => confirmButton!.click());
+  await settle();
+  expect(billApi.executeBatch).toHaveBeenCalledExactlyOnceWith(
+    { ...revision, expectedOrgId: 'org' },
+    [detail],
+    operation,
+  );
+  expect(document.body.textContent).toContain('已补齐');
+  expect(document.body.textContent).toContain('交期缺失');
 });
 
 it('行按钮只对点击行执行操作，列表工具栏未选择时不借用其他记录', async () => {

@@ -1,0 +1,409 @@
+{
+  "schemaVersion": 11,
+  "definition": {
+    "objectKey": "demo.procurement.purchase_order",
+    "name": "采购订单",
+    "entities": [
+      {
+        "id": "header",
+        "key": "head",
+        "name": "基本信息",
+        "tableName": "t_demo_purchase_order",
+        "fields": [
+          {
+            "id": "head_supplier",
+            "key": "supplier",
+            "name": "供应商",
+            "type": "REFERENCE",
+            "column": "supplier_id",
+            "required": true,
+            "target": "BILL",
+            "objectRef": {
+              "objectKey": "demo.procurement.supplier",
+              "version": 1,
+              "nameFieldId": "supplierName",
+              "properties": []
+            }
+          },
+          {
+            "id": "head_currency",
+            "key": "currency",
+            "name": "币种",
+            "type": "TEXT",
+            "column": "currency",
+            "required": true,
+            "maxLength": 8,
+            "rules": {
+              "defaultValue": "CNY"
+            }
+          },
+          {
+            "id": "head_total",
+            "key": "total",
+            "name": "含税总金额",
+            "type": "DECIMAL",
+            "column": "total",
+            "precision": 18,
+            "scale": 2,
+            "rules": {
+              "sumFieldId": "item_amount"
+            }
+          }
+        ]
+      },
+      {
+        "id": "purchaseItems",
+        "key": "items",
+        "name": "物料明细",
+        "tableName": "t_demo_purchase_order_item",
+        "fields": [
+          {
+            "id": "item_material",
+            "key": "material",
+            "name": "物料",
+            "type": "REFERENCE",
+            "column": "material_id",
+            "target": "BILL",
+            "objectRef": {
+              "objectKey": "demo.procurement.material",
+              "version": 1,
+              "nameFieldId": "materialName",
+              "properties": []
+            }
+          },
+          {
+            "id": "item_materialName",
+            "key": "materialName",
+            "name": "物料名称",
+            "type": "TEXT",
+            "column": "material_name",
+            "required": true,
+            "maxLength": 255
+          },
+          {
+            "id": "item_specification",
+            "key": "specification",
+            "name": "规格型号",
+            "type": "TEXT",
+            "column": "specification",
+            "maxLength": 255
+          },
+          {
+            "id": "item_unit",
+            "key": "unit",
+            "name": "单位",
+            "type": "TEXT",
+            "column": "unit",
+            "required": true,
+            "maxLength": 32
+          },
+          {
+            "id": "item_quantity",
+            "key": "quantity",
+            "name": "订货数量",
+            "type": "DECIMAL",
+            "column": "quantity",
+            "required": true,
+            "precision": 18,
+            "scale": 6,
+            "rules": {
+              "min": "0.000001"
+            }
+          },
+          {
+            "id": "item_price",
+            "key": "price",
+            "name": "含税单价",
+            "type": "DECIMAL",
+            "column": "price",
+            "precision": 18,
+            "scale": 6,
+            "rules": {
+              "min": "0",
+              "defaultValue": "0"
+            }
+          },
+          {
+            "id": "item_amount",
+            "key": "amount",
+            "name": "含税金额",
+            "type": "DECIMAL",
+            "column": "amount",
+            "precision": 18,
+            "scale": 2
+          },
+          {
+            "id": "item_requiredDate",
+            "key": "requiredDate",
+            "name": "需求日期",
+            "type": "DATE",
+            "column": "required_date"
+          },
+          {
+            "id": "item_remark",
+            "key": "remark",
+            "name": "备注",
+            "type": "TEXT",
+            "column": "remark",
+            "maxLength": 500
+          }
+        ]
+      },
+      {
+        "id": "deliverySchedules",
+        "key": "schedules",
+        "name": "交货计划",
+        "tableName": "t_demo_purchase_order_plan",
+        "fields": [
+          {
+            "id": "schedule_deliveryDate",
+            "key": "deliveryDate",
+            "name": "交货日期",
+            "type": "DATE",
+            "column": "delivery_date",
+            "required": true
+          },
+          {
+            "id": "schedule_quantity",
+            "key": "quantity",
+            "name": "计划数量",
+            "type": "DECIMAL",
+            "column": "quantity",
+            "required": true,
+            "precision": 18,
+            "scale": 6,
+            "rules": {
+              "min": "0.000001"
+            }
+          }
+        ],
+        "parentEntryId": "purchaseItems",
+        "parentQuantityFieldId": "item_quantity",
+        "quantityFieldId": "schedule_quantity"
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basePanel",
+          "type": "FieldPanel",
+          "title": "基本信息",
+          "maxColumns": 4,
+          "children": [
+            {
+              "type": "Field",
+              "id": "edit_head_supplier",
+              "fieldId": "head_supplier"
+            },
+            {
+              "type": "Field",
+              "id": "edit_head_currency",
+              "fieldId": "head_currency"
+            },
+            {
+              "type": "Field",
+              "id": "edit_head_total",
+              "fieldId": "head_total"
+            }
+          ]
+        },
+        {
+          "id": "itemsCard",
+          "type": "Card",
+          "title": "物料明细",
+          "children": [
+            {
+              "id": "itemsTable",
+              "title": "物料明细",
+              "type": "EntryTable",
+              "entityId": "purchaseItems",
+              "children": [
+                {
+                  "type": "Field",
+                  "id": "edit_item_material",
+                  "fieldId": "item_material"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_materialName",
+                  "fieldId": "item_materialName"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_specification",
+                  "fieldId": "item_specification"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_unit",
+                  "fieldId": "item_unit"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_quantity",
+                  "fieldId": "item_quantity"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_price",
+                  "fieldId": "item_price"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_amount",
+                  "fieldId": "item_amount"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_requiredDate",
+                  "fieldId": "item_requiredDate"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_item_remark",
+                  "fieldId": "item_remark"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "schedulesCard",
+          "type": "Card",
+          "title": "交货计划",
+          "children": [
+            {
+              "id": "schedulesTable",
+              "title": "交货计划",
+              "type": "EntryTable",
+              "entityId": "deliverySchedules",
+              "children": [
+                {
+                  "type": "Field",
+                  "id": "edit_schedule_deliveryDate",
+                  "fieldId": "schedule_deliveryDate"
+                },
+                {
+                  "type": "Field",
+                  "id": "edit_schedule_quantity",
+                  "fieldId": "schedule_quantity"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "head_supplier",
+      "head_currency",
+      "head_total"
+    ],
+    "operations": [
+      "save",
+      "submit",
+      "delete"
+    ],
+    "plugins": [],
+    "commands": [
+      {
+        "id": "save",
+        "name": "保存",
+        "operation": "save",
+        "enabled": true,
+        "positions": [
+          "edit"
+        ]
+      },
+      {
+        "id": "submit",
+        "name": "提交",
+        "operation": "submit",
+        "enabled": true,
+        "positions": [
+          "edit"
+        ]
+      },
+      {
+        "id": "delete",
+        "name": "删除",
+        "operation": "delete",
+        "enabled": true,
+        "positions": [
+          "list",
+          "row"
+        ]
+      },
+      {
+        "id": "fill_plans",
+        "name": "补齐交货计划",
+        "operation": "custom",
+        "enabled": true,
+        "positions": [
+          "edit",
+          "list",
+          "row"
+        ],
+        "handler": "fillRemaining.v1",
+        "bindings": {
+          "quantity": "item_quantity",
+          "allocated": "schedule_quantity",
+          "date": "item_requiredDate",
+          "targetDate": "schedule_deliveryDate"
+        },
+        "batchMode": "EACH",
+        "notifyAfterCommit": true
+      }
+    ],
+    "rules": [
+      {
+        "id": "lineAmount",
+        "name": "计算含税金额",
+        "action": "ASSIGN",
+        "targetId": "item_amount",
+        "enabled": true,
+        "match": "ALL",
+        "conditions": [
+          {
+            "fieldId": "item_price",
+            "operator": "NOT_EMPTY"
+          },
+          {
+            "fieldId": "item_quantity",
+            "operator": "NOT_EMPTY"
+          }
+        ],
+        "whenTrue": {
+          "kind": "FUNCTION",
+          "key": "multiplyRound.v1",
+          "arguments": [
+            {
+              "kind": "FIELD",
+              "fieldId": "item_quantity"
+            },
+            {
+              "kind": "FIELD",
+              "fieldId": "item_price"
+            },
+            {
+              "kind": "LITERAL",
+              "literal": "2"
+            }
+          ]
+        },
+        "whenFalse": {
+          "kind": "LITERAL",
+          "literal": "0"
+        }
+      }
+    ],
+    "sourceLockedFields": [
+      "head_supplier",
+      "head_currency"
+    ],
+    "workflowEnabled": true
+  }
+}

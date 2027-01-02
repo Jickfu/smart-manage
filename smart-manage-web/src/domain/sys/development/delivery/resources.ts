@@ -1,7 +1,7 @@
 import { objectKindLabels } from '../billRuntime/masterLabels';
 import type { ObjectKind } from '../billRuntime/types';
 
-export type ResourceKind = 'BILL' | 'RULE' | 'REPORT' | 'HOME' | 'FLOW';
+export type ResourceKind = 'BILL' | 'RULE' | 'REPORT' | 'PRINT' | 'HOME' | 'FLOW';
 export type ResourceType = { kind: ResourceKind; objectKind?: ObjectKind | null };
 export type DeliveryResource = ResourceType & {
   identity: string;
@@ -20,6 +20,7 @@ export const resourceLabels = {
   ...objectKindLabels,
   RULE: '转换规则',
   REPORT: '报表',
+  PRINT: '打印模板',
   HOME: '应用首页',
   FLOW: '流程',
 };

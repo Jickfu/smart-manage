@@ -389,6 +389,7 @@ it('只有只读权限的计划不展示修改、预检或执行命令', async (
     actions.catalog,
     actions.report,
     actions.reportCatalog,
+    actions.printTemplates,
     actions.homeLayout,
     actions.menus,
   ]);

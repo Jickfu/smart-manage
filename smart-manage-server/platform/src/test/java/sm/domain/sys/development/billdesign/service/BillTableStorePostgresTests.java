@@ -60,6 +60,41 @@ class BillTableStorePostgresTests {
     }
 
     @Test
+    void installChildTableAndRetainOwnershipWhenBothListsChangeOrder() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var field = new Field("allocated", "amount", "分配", "DECIMAL", "amount", true, null, 16, 2, null, null, null, null, null);
+            var child = new Section("plans", "plans", "计划", headTable + "_plan", List.of(field), "entries", "money", "allocated");
+            var sections = new ArrayList<>(initial.entities());
+            sections.add(child);
+            var model = new BillDefinitionForm(initial.objectKey(), initial.name(), sections, null, initial.listFields(), initial.operations(), List.of(), null);
+            store.install(null, initial);
+            store.install(initial, model);
+            assertTrue(store.plan(model, model).isEmpty());
+            var first = new BillSaveForm.Row(null, Map.of("amount", "2"), null, "first", null, null);
+            var second = new BillSaveForm.Row(null, Map.of("amount", "2"), null, "second", null, null);
+            var plan = new BillSaveForm.Row(null, Map.of("amount", "2"), null, "schedule", null, "first");
+            var create = add().withData(add().values(), Map.of("cost", List.of(second, first), "plans", List.of(plan)));
+            BillEntryLinks.checkRows(model, create, null);
+            var written = store.saveWithIds(model, ORG, USER, create, false);
+            var saved = store.detail(model, ORG, USER, written.id());
+            long firstId = written.temporaryIds().get("cost").get("first");
+            var existing = saved.entries().get("plans").getFirst();
+            assertEquals(firstId, existing.parentRowId());
+            var existingPlan = new BillSaveForm.Row(existing.id(), existing.values(), null, null, firstId, null);
+            var change = update(saved, List.of());
+            var edit = change.withData(change.values(), Map.of("cost", List.of(row(firstId, "2"), row(written.temporaryIds().get("cost").get("second"), "2")), "plans", List.of(existingPlan)));
+            BillEntryLinks.checkRows(model, edit, saved);
+            store.save(model, ORG, USER, edit, false);
+            var reordered = store.detail(model, ORG, USER, written.id());
+            assertEquals(firstId, reordered.entries().get("cost").getFirst().id());
+            assertEquals(firstId, reordered.entries().get("plans").getFirst().parentRowId());
+            var orphan = edit.withData(edit.values(), Map.of("cost", List.of(), "plans", List.of(existingPlan)));
+            assertThrows(BizException.class, () -> BillEntryLinks.checkRows(model, orphan, reordered));
+        });
+    }
+
+    @Test
     void previewAndInstallationProtectExistingTablesAndRollbackDdl() {
         assertEquals(2, store.plan(null, initial).size());
         assertFalse(exists(headTable));
@@ -360,8 +395,12 @@ class BillTableStorePostgresTests {
             long otherOrg = store.save(initial, ORG + 1, USER, add(), false);
             store.save(initial, ORG, USER, add(), false);
             var ids = Set.of(own, otherOwner, otherOrg);
-            assertEquals(List.of(store.header(initial, ORG, USER, own).item()), store.headers(initial, ORG, USER, ids));
-            assertTrue(store.headers(initial, ORG, USER, Set.of()).isEmpty());
+            var projected = store.lookupHeaders(initial, ORG, USER, ids, Set.of(own));
+            assertEquals(Set.of(own), projected.keySet());
+            assertEquals(store.header(initial, ORG, USER, own).item().number(), projected.get(own).number());
+            assertTrue(projected.get(own).editable());
+            assertEquals("A", projected.get(own).billStatus());
+            assertTrue(store.lookupHeaders(initial, ORG, USER, Set.of(), Set.of()).isEmpty());
         });
     }
 
@@ -460,7 +499,7 @@ class BillTableStorePostgresTests {
             var latest = scopedStore.detail(model, ORG, USER, submitted);
             assertEquals(List.of("push"), scopedStore.withRowActions(onlyRead, List.of(latest)).getFirst().rowActions());
             assertEquals(List.of("push"), scopedStore.withRowActions(access, List.of(latest)).getFirst().rowActions());
-            assertEquals(2, scopedStore.headers(model, ORG, USER, ids).size());
+            assertEquals(2, scopedStore.lookupHeaders(model, ORG, USER, ids, Set.of()).size());
             assertEquals(Set.of(same), scopedStore.editableIds(model, ORG, USER, ids));
             assertEquals(2, scopedStore.query(model, ORG, USER, new BillQuery(1, 10, null)).total());
             assertEquals(remote, scopedStore.detail(model, ORG, USER, remote).id());

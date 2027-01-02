@@ -1,3 +1,4 @@
+import { serviceFields } from './commands';
 import { listUsesField } from '../billRuntime/listModel';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import { editCommands } from '../billRuntime/commandModel';
@@ -440,6 +441,15 @@ export function deleteUnbound(
     )
   )
     return '已发布的实体或字段不能删除';
+  if (
+    next.entities.some(
+      (section) =>
+        section.parentEntryId === id ||
+        section.parentQuantityFieldId === id ||
+        section.quantityFieldId === id,
+    )
+  )
+    return '请先解除父子分录或数量核对关联';
   if (entity && next.listView?.detailId === entity.id) return '请先调整列表的明细分页方式';
   const removed = new Set(entity ? entity.fields.map((field) => field.id) : [id]);
   if (
@@ -463,7 +473,9 @@ export function deleteUnbound(
     next.commands?.some(
       (command) =>
         (command.enabledWhen && removed.has(command.enabledWhen.fieldId)) ||
-        Object.values(command.bindings ?? {}).some((fieldId) => removed.has(fieldId)),
+        [...Object.values(command.bindings ?? {}), ...serviceFields(command)].some((fieldId) =>
+          removed.has(fieldId),
+        ),
     )
   )
     return '请先解除操作对字段的引用';

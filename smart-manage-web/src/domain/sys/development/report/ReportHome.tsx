@@ -72,7 +72,7 @@ function ReportCard({ card, first }: { card: HomeCard; first: boolean }) {
             <HomeMetrics
               items={[
                 {
-                  label: count ? '单据数' : totalLabel(data.definition),
+                  label: count ? (data.table ? '明细行数' : '单据数') : totalLabel(data.definition),
                   value: count ? data.summary.count : displayTotal(data.summary.total),
                   status: count ? 'processing' : undefined,
                   onClick: () => void open(),

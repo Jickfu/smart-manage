@@ -6,10 +6,13 @@ import java.util.Map;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
-@Schema(description = "已授权的插件契约与使用位置，运行执行记录不在定义清单内")
+import sm.domain.sys.development.billdesign.model.vo.BillExecutionVO;
+
+@Schema(description = "已授权的插件契约、使用位置和执行诊断")
 public record WorkspaceExtensionsVO(
         @Schema(description = "按宿主类型和注册键区分的部署清单") List<Extension> extensions,
-        @Schema(description = "所选版本的绑定，包含停用项") List<Binding> bindings) {
+        @Schema(description = "所选版本的绑定，包含停用项") List<Binding> bindings,
+        @Schema(description = "当前组织最近的正式操作记录") List<BillExecutionVO> executions) {
     @Schema(description = "本环境登记的扩展契约，不包含脚本文本或实现类名")
     public record Extension(
             @Schema(description = "宿主类型 BILL 或 RULE") String kind,

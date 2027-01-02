@@ -100,7 +100,7 @@ final class ConversionEvaluation {
                 check(amount.compareTo(available) <= 0, "本次数量不能超过源数量");
                 var values = new LinkedHashMap<>(original.data().values());
                 values.put(detail.sourceQuantity().key(), amount.stripTrailingZeros().toPlainString());
-                var adjusted = new Row(original.id(), new Data(values, original.data().references()));
+                var adjusted = new Row(original.id(), new Data(values, original.data().references()), original.parentRowId());
                 rows.add(new Selected(adjusted, selected.position()));
             }
             sourcePosition = null;

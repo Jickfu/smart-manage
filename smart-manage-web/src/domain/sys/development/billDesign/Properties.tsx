@@ -21,6 +21,7 @@ import {
 
 import type { DesignCatalog } from './types';
 import Property from './Property';
+import EntryParentSettings from './EntryParentSettings';
 import PanelGroups from './PanelGroups';
 import FieldOptions from './FieldOptions';
 import RuleSettings from './RuleSettings';
@@ -231,6 +232,14 @@ export default function Properties({
             label: '实体属性',
             children: (
               <>
+                {!root && (
+                  <EntryParentSettings
+                    definition={definition}
+                    entity={entity}
+                    locked={Boolean(lockedEntity)}
+                    change={changeEntity}
+                  />
+                )}
                 <Property title="实体名称">
                   <Input
                     aria-label="实体名称"

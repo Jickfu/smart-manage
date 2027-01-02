@@ -1,0 +1,176 @@
+{
+  "number": "createPurchaseReceipt",
+  "name": "按计划生成采购入库单",
+  "rule": {
+    "schemaVersion": 1,
+    "source": {
+      "objectKey": "demo.procurement.purchase_order",
+      "version": 1
+    },
+    "target": {
+      "objectKey": "demo.procurement.purchase_receipt",
+      "version": 1
+    },
+    "bizDate": {
+      "kind": "PARAMETER",
+      "key": "businessDate"
+    },
+    "condition": {
+      "logic": "ALL",
+      "conditions": [
+        {
+          "left": {
+            "kind": "HEADER",
+            "key": "billStatus"
+          },
+          "operator": "EQ",
+          "right": "C"
+        }
+      ]
+    },
+    "entries": [
+      {
+        "targetEntryId": "receiptItems",
+        "mode": "EACH",
+        "sourceEntryId": "deliverySchedules",
+        "sourceQuantityFieldId": "schedule_quantity",
+        "targetQuantityFieldId": "item_quantity"
+      }
+    ],
+    "mappings": [
+      {
+        "target": {
+          "scope": "head",
+          "fieldId": "head_supplier"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "head",
+          "fieldId": "head_supplier"
+        }
+      },
+      {
+        "target": {
+          "scope": "head",
+          "fieldId": "head_currency"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "head",
+          "fieldId": "head_currency"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_materialName"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_materialName"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_specification"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_specification"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_unit"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_unit"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_remark"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_remark"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_material"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_material"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_price"
+        },
+        "onNull": "OMIT",
+        "value": {
+          "kind": "FIELD",
+          "scope": "purchaseItems",
+          "fieldId": "item_price"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_quantity"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "deliverySchedules",
+          "fieldId": "schedule_quantity"
+        }
+      },
+      {
+        "target": {
+          "scope": "receiptItems",
+          "fieldId": "item_deliveryDate"
+        },
+        "onNull": "ERROR",
+        "value": {
+          "kind": "FIELD",
+          "scope": "deliverySchedules",
+          "fieldId": "schedule_deliveryDate"
+        }
+      }
+    ],
+    "plugins": [],
+    "allowRepeat": true,
+    "writebacks": [],
+    "grouping": {
+      "headFields": [
+        "head_supplier",
+        "head_currency"
+      ],
+      "lineFields": [],
+      "parameters": [],
+      "reductions": {},
+      "append": false
+    }
+  }
+}

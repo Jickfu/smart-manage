@@ -146,6 +146,12 @@ class ConversionCompiler {
                     assignments.computeIfAbsent(location.scope(), scope -> new ArrayList<>()).add(item);
                 }
             }
+            if (rule.grouping() != null) {
+                bind("grouping", null, () -> {
+                    PushGrouping.verify(rule, target, details, mapped);
+                    return rule.grouping();
+                });
+            }
             required("head", target.fields(), mapped);
             for (var detail : details.values()) {
                 if (detail.rows() != null) {
@@ -177,7 +183,7 @@ class ConversionCompiler {
                     if (!entry.hasQuantityBinding()) {
                         return new Detail(targetEntry, selection, null, null);
                     }
-                    check(rule.allowRepeat(), "分次下推须启用允许重复下推");
+                    check(rule.allowRepeat() || rule.grouping() != null, "分次下推须启用允许重复下推");
                     check(selection != null && "EACH".equals(entry.mode()), "仅逐行生成的分录支持分次下推");
                     check(rule.entries().stream().filter(item -> selection.source().id().equals(item.sourceEntryId())).count() == 1,
                             "分次下推时同一源分录只能关联一个目标分录");

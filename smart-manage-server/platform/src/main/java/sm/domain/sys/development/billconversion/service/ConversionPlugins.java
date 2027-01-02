@@ -20,6 +20,7 @@ import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionTraceVO;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillOperationLog;
 import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.common.PluginActivity;
 import sm.system.exception.BizException;
@@ -82,7 +83,10 @@ class ConversionPlugins {
         return new BillPreparation(prepared.head(), prepared.entries(), skipped);
     }
 
-    void linked(ConversionSnapshot snapshot, Map<String, Object> values, ConversionPlugin.Receipt receipt) {
+    record Invocation(PluginActivity.Host host, List<BillOperationLog.Sample> samples) {
+    }
+
+    void linked(ConversionSnapshot snapshot, Map<String, Object> values, ConversionPlugin.Receipt receipt, BillOperationLog.Recorder trace) {
         for (var binding : snapshot.rule().plugins()) {
             if (!binding.enabled() || !(installed.get(binding.key()) instanceof ConversionPlugin.AfterLink plugin)) {
                 continue;
@@ -94,7 +98,9 @@ class ConversionPlugins {
                 plugin.linked(receipt, arguments);
                 success = true;
             } finally {
-                activity.record(new PluginActivity.Host(Long.toString(receipt.ruleId()), receipt.version()), binding.key(), System.nanoTime() - start, success);
+                long elapsed = System.nanoTime() - start;
+                activity.record(new PluginActivity.Host(Long.toString(receipt.ruleId()), receipt.version()), binding.key(), elapsed, success);
+                trace.phase(new BillOperationLog.Sample("conversion.linked", binding.key(), "linked", elapsed, success));
             }
         }
     }
@@ -105,17 +111,17 @@ class ConversionPlugins {
         return Collections.unmodifiableMap(arguments);
     }
 
-    void before(ConversionSnapshot snapshot, Map<String, Object> values, PluginActivity.Host host) {
+    void before(ConversionSnapshot snapshot, Map<String, Object> values, Invocation host) {
         invoke(snapshot, Stage.BEFORE, snapshot.source(), values, List.of(), host);
     }
 
-    BillDraft after(ConversionSnapshot snapshot, BillDraft draft, List<ConversionTraceVO> traces, PluginActivity.Host host) {
+    BillDraft after(ConversionSnapshot snapshot, BillDraft draft, List<ConversionTraceVO> traces, Invocation host) {
         var values = new LinkedHashMap<>(draft.values());
         invoke(snapshot, Stage.AFTER, snapshot.target(), values, traces, host);
         return new BillDraft(draft.expectedOrgId(), draft.bizDate(), values, draft.entries());
     }
 
-    private void invoke(ConversionSnapshot snapshot, Stage stage, BillDescriptor object, Map<String, Object> values, List<ConversionTraceVO> traces, PluginActivity.Host host) {
+    private void invoke(ConversionSnapshot snapshot, Stage stage, BillDescriptor object, Map<String, Object> values, List<ConversionTraceVO> traces, Invocation host) {
         for (var binding : snapshot.rule().plugins()) {
             var item = installed.get(binding.key());
             var spec = item.definition();
@@ -146,7 +152,9 @@ class ConversionPlugins {
                 throw new PluginFailure(new ConversionIssueVO("plugin", spec.key(), null, spec.name() + "，" + exception.getMsg()), exception);
             } finally {
                 if (host != null) {
-                    activity.record(host, spec.key(), System.nanoTime() - start, success);
+                    long elapsed = System.nanoTime() - start;
+                    activity.record(host.host(), spec.key(), elapsed, success);
+                    host.samples().add(new BillOperationLog.Sample("conversion." + stage.name(), spec.key(), stage.name(), elapsed, success));
                 }
             }
         }

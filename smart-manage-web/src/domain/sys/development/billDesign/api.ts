@@ -55,7 +55,7 @@ export const billDesignApi = {
       definition,
       workspaceGroupId,
       fills,
-      supportedSchemaVersion: 9,
+      supportedSchemaVersion: 11,
     }),
   publish: (revision: PublicationRequest) => post<BillDesignDetail>('publish', revision),
 };

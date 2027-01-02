@@ -23,6 +23,7 @@ export type Members = {
   bills: string[];
   rules: string[];
   reports: string[];
+  prints?: string[];
   flows?: FlowVersion[];
 };
 export type Directory = {
@@ -59,6 +60,8 @@ export type Publish = Pick<Solution, 'id' | 'version'> &
 export type Member = {
   objectKind?: ObjectKind | null;
   references?: string[];
+  rules?: string[];
+  printPurpose?: 'BILL' | 'REPORT';
   codeKey?: string | null;
   key: string;
   name: string;
@@ -68,11 +71,17 @@ export type Member = {
   changed: boolean;
 };
 export type FlowOption = FlowVersion & { name: string; source: string; rules: string[] };
-export type Catalog = { bills: Member[]; rules: Member[]; reports: Member[]; flows: FlowOption[] };
+export type Catalog = {
+  bills: Member[];
+  rules: Member[];
+  reports: Member[];
+  prints?: Member[];
+  flows: FlowOption[];
+};
 
 export type Step = {
   evolution?: BillEvolution | null;
-  kind: 'BILL' | 'RULE' | 'REPORT' | 'HOME' | 'FLOW';
+  kind: 'BILL' | 'RULE' | 'REPORT' | 'PRINT' | 'HOME' | 'FLOW';
   objectKind?: ObjectKind | null;
   key: string;
   name: string;

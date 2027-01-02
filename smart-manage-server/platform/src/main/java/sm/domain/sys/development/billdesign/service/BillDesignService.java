@@ -1,19 +1,24 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import cn.dev33.satoken.exception.SaTokenException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillExecutionMapper;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.billdesign.model.vo.BillDesignVO;
+import sm.domain.sys.development.billdesign.model.vo.BillExecutionVO;
 import sm.domain.sys.development.billdesign.model.vo.BillPublicationVO;
 import sm.domain.sys.development.common.PluginActivity;
 import sm.domain.sys.development.common.PublicationLimits;
@@ -21,12 +26,16 @@ import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
 
 @Service
 @AdministratorOnly
 @RequiredArgsConstructor
 public class BillDesignService {
     private final BillDesignMapper mapper;
+    private final BillExecutionMapper executions;
+    private final CurrentUserContext currentUser;
+    private final JsonMapper json;
     private final BillDefinitionCodec codec;
     private final BillDesignTxService tx;
     private final BillPlugins plugins;
@@ -44,6 +53,18 @@ public class BillDesignService {
 
     public BillCatalogVO catalog() {
         return new BillCatalogVO(tx.apps(), plugins.catalog(), plugins.commands.catalog());
+    }
+
+    /** 工作台已按应用和版本过滤可读宿主。这里只返回本组织的执行元数据。 */
+    public List<BillExecutionVO> recentExecutions(Map<String, Integer> versions) {
+        if (versions.isEmpty()) {
+            return List.of();
+        }
+        return executions.history(currentUser.getOrgId(), versions).stream()
+                .map(item -> new BillExecutionVO(item.executionId(), item.objectKey(), item.publishedVersion(), item.commandKey(), item.handlerKey(), item.elapsedMicros(),
+                        Arrays.asList(json.readValue(item.phases(), BillExecutionVO.Phase[].class)), item.outcome(), item.reason(),
+                        item.createTime(), item.delivery(), item.attempts(), item.deliveryReason()))
+                .toList();
     }
 
     public PluginActivity.Sample recentPlugin(PluginActivity.Host host, String binding) {

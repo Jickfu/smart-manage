@@ -6,6 +6,8 @@
 
 本模块作为可替换的标准业务聚合样板，展示主从单据、事务、数据权限和桌面页签生命周期，不代表实际采购业务规划。实现与验证应遵守[模块开发指南](../../../../../docs/development/module-development-guide.md)、[业务聚合检查清单](../../../../../docs/development/business-aggregate-checklist.md)和[质量验证](../../../../../docs/development/verification.md)。
 
+申请提交后，还可按[采购订单与分批入库样板](./purchase-chain.md)配置供应商、物料、订单、交货计划和入库单，演示如何以采购申请作为下推来源。
+
 ## 模块边界
 
 明细数量必须大于零，最多 13 位整数和 6 位小数，对应数据库的 `numeric(19,6)`。详情响应的 `quantity` 为十进制字符串，管理端按字符串编辑和提交，禁止经 JavaScript 数值转换。接口仍可读取旧客户端发送的 JSON 数字，读取详情的客户端应同步切换为字符串。

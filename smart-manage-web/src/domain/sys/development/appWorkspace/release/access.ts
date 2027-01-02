@@ -28,6 +28,7 @@ export function canReadPlans(
       permissions.catalog,
       permissions.reportCatalog,
       permissions.report,
+      permissions.printTemplates,
       permissions.homeLayout,
       permissions.menus,
     ].every(workspace.can) &&
@@ -71,6 +72,10 @@ export function usePlanAccess() {
           return [rules.save, rules.publish].every(rule.can);
         case 'REPORT':
           return [permissions.saveReport, permissions.publishReport].every(workspace.can);
+        case 'PRINT':
+          return [permissions.savePrintTemplate, permissions.publishPrintTemplate].every(
+            workspace.can,
+          );
         case 'HOME':
           return [permissions.saveHomeLayout, permissions.publishHomeLayout].every(workspace.can);
         case 'FLOW':

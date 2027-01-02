@@ -99,7 +99,7 @@ public class ConversionDeliveryService implements ConversionDelivery {
         var old = source.item();
         var from = new Endpoint(references.getOrDefault(old.sourceKey(), old.sourceKey()), old.sourceVersion());
         var to = new Endpoint(references.getOrDefault(old.targetKey(), old.targetKey()), old.targetVersion());
-        var copy = new ConversionRuleForm(rule.schemaVersion(), from, to, rule.bizDate(), rule.condition(), rule.entries(), rule.mappings(), rule.plugins(), rule.allowRepeat(), rule.writebacks());
+        var copy = new ConversionRuleForm(rule.schemaVersion(), from, to, rule.bizDate(), rule.condition(), rule.entries(), rule.mappings(), rule.plugins(), rule.allowRepeat(), rule.writebacks(), rule.grouping());
         return new Resource(new Item(number, old.name(), from.objectKey(), to.objectKey(), from.version(), to.version(), old.version(), false, old.codeKey()),
                 json.writeValueAsString(copy), source.externalCodes());
     }
@@ -311,7 +311,7 @@ public class ConversionDeliveryService implements ConversionDelivery {
     private static ConversionRuleForm rebind(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target) {
         check(rule.source().objectKey().equals(source.objectKey()) && rule.target().objectKey().equals(target.objectKey()), "转换规则的源、目标单据不符");
         return new ConversionRuleForm(rule.schemaVersion(), new Endpoint(source.objectKey(), source.version()), new Endpoint(target.objectKey(), target.version()),
-                rule.bizDate(), rule.condition(), rule.entries(), rule.mappings(), rule.plugins(), rule.allowRepeat(), rule.writebacks());
+                rule.bizDate(), rule.condition(), rule.entries(), rule.mappings(), rule.plugins(), rule.allowRepeat(), rule.writebacks(), rule.grouping());
     }
 
     private static void requireTransaction() {

@@ -51,7 +51,7 @@ class WorkspaceExtensions {
                 var params = new LinkedHashMap<String, List<String>>();
                 handler.parameters().forEach(parameter -> params.put(parameter.key(), parameter.types()));
                 String version = handler.key().substring(handler.key().lastIndexOf('.') + 1);
-                catalog.put("BILL:" + handler.key(), new Extension("BILL", handler.key(), handler.name(), "自定义操作", "JAVA", version, List.of("command.execute"), params, false));
+                catalog.put("BILL:" + handler.key(), new Extension("BILL", handler.key(), handler.name(), "自定义操作", "JAVA", version, handler.events(), params, handler.preparation()));
             }
         }
         var conversionPlugins = new LinkedHashMap<String, ConversionPluginVO>();
@@ -65,6 +65,7 @@ class WorkspaceExtensions {
             }
         }
 
+        var releases = new LinkedHashMap<String, Integer>();
         var bindings = new ArrayList<Binding>();
         for (var document : documents) {
             String kind = document.resource().kind();
@@ -102,6 +103,9 @@ class WorkspaceExtensions {
                             authorized ? activity(document, id, bill) : null));
                 }
                 if ("BILL".equals(kind)) {
+                    if (billCatalog && !WorkspaceSnapshots.DRAFT.equals(document.version())) {
+                        releases.put(document.resource().number(), Integer.valueOf(document.version()));
+                    }
                     for (var item : document.body().path("commands")) {
                         if (!"custom".equals(item.path("operation").asString(""))) {
                             continue;
@@ -116,12 +120,29 @@ class WorkspaceExtensions {
                         String problem = billCatalog ? diagnostic(catalog.get("BILL:" + key), "command.execute", params, types) : "无权核对部署目录";
                         bindings.add(new Binding(document.resource(), document.version(), key, id, "command.execute", ++position, item.path("enabled").asBoolean(false),
                                 null, params, problem, billCatalog ? activity(document, id, true) : null));
+                        for (var step : item.path("steps")) {
+                            String service = step.path("handler").asString("");
+                            var parameters = new LinkedHashMap<String, String>();
+                            var inputs = step.path("inputs");
+                            for (var parameter : inputs.propertyNames()) {
+                                var input = inputs.path(parameter);
+                                // 固定值只展示来源类型，避免经诊断页暴露业务内容。
+                                parameters.put(parameter, input.path("source").asString("固定值"));
+                            }
+                            var outputs = step.path("outputs");
+                            for (var parameter : outputs.propertyNames()) {
+                                parameters.put("回填 " + parameter, outputs.path(parameter).asString(""));
+                            }
+                            String issue = !billCatalog ? "无权核对部署目录" : catalog.containsKey("BILL:" + service) ? null : "未找到对应注册键";
+                            bindings.add(new Binding(document.resource(), document.version(), service, id + ":" + step.path("id").asString(""),
+                                    "command.service", ++position, item.path("enabled").asBoolean(false), step.path("entityId").asString(null), parameters, issue, null));
+                        }
                     }
                 }
                 formulas.append(document, bindings, position);
             }
         }
-        return new WorkspaceExtensionsVO(catalog.values().stream().sorted(Comparator.comparing(Extension::kind).thenComparing(Extension::key)).toList(), bindings);
+        return new WorkspaceExtensionsVO(catalog.values().stream().sorted(Comparator.comparing(Extension::kind).thenComparing(Extension::key)).toList(), bindings, releases.isEmpty() ? List.of() : bills.recentExecutions(releases));
     }
 
     private Activity activity(Document document, String id, boolean bill) {

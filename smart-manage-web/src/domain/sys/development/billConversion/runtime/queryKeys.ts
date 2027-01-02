@@ -10,6 +10,8 @@ export const billPushKeys = {
   drawSources: (userId: string, rule: DrawRule) => [...root, 'drawSources', userId, rule] as const,
   allOptions: () => [...root, 'options'] as const,
   options: (source: PushSource) => [...billPushKeys.allOptions(), source] as const,
+  distribution: (source: PushSource, records: readonly unknown[], version: string) =>
+    [...billPushKeys.allOptions(), 'distribution', source, records, version] as const,
   relations: (bill: BillIdentity) => [...root, 'relations', bill] as const,
 };
 

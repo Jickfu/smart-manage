@@ -19,7 +19,7 @@ final class ReleaseAccess {
 
     static void read() {
         StpUtil.checkPermissionAnd(WorkspacePermission.RELEASE_PLAN, WorkspacePermission.CATALOG,
-                BillDesignPermission.LIST, BillDesignPermission.DETAIL, BillObjectPermission.LIST, BillConversionPermission.LIST_PAGE, BillConversionPermission.DETAIL, WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.HOME_LAYOUT,
+                BillDesignPermission.LIST, BillDesignPermission.DETAIL, BillObjectPermission.LIST, BillConversionPermission.LIST_PAGE, BillConversionPermission.DETAIL, WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.PRINT_TEMPLATES, WorkspacePermission.HOME_LAYOUT,
                 WorkspacePermission.MENUS, MenuPermission.LIST, MenuPermission.DETAIL);
     }
 
@@ -33,6 +33,7 @@ final class ReleaseAccess {
                 case BILL -> StpUtil.checkPermissionAnd(BillDesignPermission.SAVE, BillDesignPermission.PUBLISH);
                 case RULE -> StpUtil.checkPermissionAnd(BillConversionPermission.SAVE, BillConversionPermission.PUBLISH);
                 case REPORT -> StpUtil.checkPermissionAnd(WorkspacePermission.SAVE_REPORT, WorkspacePermission.PUBLISH_REPORT);
+                case PRINT -> StpUtil.checkPermissionAnd(WorkspacePermission.SAVE_PRINT_TEMPLATE, WorkspacePermission.PUBLISH_PRINT_TEMPLATE);
                 case HOME -> StpUtil.checkPermissionAnd(WorkspacePermission.SAVE_HOME_LAYOUT, WorkspacePermission.PUBLISH_HOME_LAYOUT);
                 case FLOW -> {
                     // 流程读写权限由工作流参与方复核。

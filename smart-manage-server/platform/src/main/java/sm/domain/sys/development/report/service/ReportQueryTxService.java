@@ -33,6 +33,7 @@ import static sm.domain.sys.development.report.service.ReportChecks.spec;
 class ReportQueryTxService {
     private final ReportStore store;
     private final BillStatistics statistics;
+    private final ReportLines lines;
     private final CurrentUserContext user;
     private final UserAuthorizationAccessor authorization;
 
@@ -57,6 +58,7 @@ class ReportQueryTxService {
         return new BillStatistics.Filter(start, end, status);
     }
 
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, timeout = 15)
     public ReportQueryVO query(ReportForms.Query form) {
         var published = report(form.reportKey());
         var definition = published.definition();
@@ -68,13 +70,29 @@ class ReportQueryTxService {
             start = year ? today.withDayOfYear(1) : today.withDayOfMonth(1);
             end = (year ? start.plusYears(1) : start.plusMonths(1)).minusDays(1);
         }
+        if (definition.lines() != null) {
+            return lines.execute(definition, published.version(), filter(start, end, form.status()), form);
+        }
+        check(form.keyword() == null && form.progress() == null && form.terms() == null, "单头统计不支持明细筛选");
         var summary = statistics.query(spec(definition), filter(start, end, form.status()));
         return new ReportQueryVO(definition, published.version(), start, end, summary);
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, timeout = 15)
+    public ReportQueryVO output(ReportForms.Query form, int version, String action) {
+        check(("print".equals(action) || "export".equals(action)) && form != null && form.reportKey() != null && form.startDate() != null && form.endDate() != null, "请先查询报表");
+        if (!user.isAdministrator() && !grants().contains(form.reportKey().replace('.', ':') + ":" + action)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "没有相应的报表输出权限");
+        }
+        var result = query(form);
+        current(result.version() == version);
+        return result;
     }
 
     public BillStatistics.Page details(ReportDetailsForm form) {
         var published = report(form.getReportKey());
         current(published.version() == form.getVersion());
+        check(published.definition().lines() == null, "明细报表请按当前授权查询行");
         return statistics.details(spec(published.definition()), filter(form.getStartDate(), form.getEndDate(), form.getStatus()), form.getGroupKey(), form.getPageNum(), form.getPageSize());
     }
 
@@ -93,7 +111,11 @@ class ReportQueryTxService {
                 continue;
             }
             try {
-                statistics.authorize(spec(definition));
+                if (definition.lines() == null) {
+                    statistics.authorize(spec(definition));
+                } else {
+                    lines.authorize(definition);
+                }
                 visible.add(key);
             } catch (BizException failure) {
                 // 撤权或依赖已失效时连卡片标题也不下发，数据库等非业务异常仍交给统一异常处理。

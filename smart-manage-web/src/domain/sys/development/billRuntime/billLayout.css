@@ -1,3 +1,15 @@
+.sm-bill-entry-parent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.sm-bill-entry-parent .ant-select {
+  width: min(320px, 100%);
+}
+
 .sm-bill-panel-header {
   display: flex;
   align-items: center;

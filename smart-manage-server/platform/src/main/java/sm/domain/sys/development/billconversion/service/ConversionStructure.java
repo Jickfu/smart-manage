@@ -36,6 +36,14 @@ final class ConversionStructure {
         check(rule.entries() != null && rule.entries().size() <= 8 && rule.mappings() != null && rule.mappings().size() <= 900, "转换规则最多允许8个分录、900个目标字段");
         check(rule.plugins() != null && rule.plugins().size() <= 64, "请核对插件清单，最多允许64项");
         check(rule.writebacks().size() <= 100, "最多允许100项累计反写");
+        var grouping = rule.grouping();
+        if (grouping != null) {
+            check(grouping.headFields() != null && grouping.lineFields() != null && grouping.parameters() != null && grouping.reductions() != null, "请补充分组配置");
+            for (var fields : List.of(grouping.headFields(), grouping.lineFields(), grouping.parameters())) {
+                check(fields.size() <= 16 && fields.stream().allMatch(field -> field != null && IDENTIFIER.matcher(field).matches()) && fields.stream().distinct().count() == fields.size(), "分组和分配字段最多16个且不能重复");
+            }
+            check(grouping.reductions().size() <= 100 && grouping.reductions().entrySet().stream().allMatch(item -> item.getKey() != null && IDENTIFIER.matcher(item.getKey()).matches() && item.getValue() != null && Set.of("SUM", "MAX", "MIN", "FIRST", "JOIN").contains(item.getValue())), "请核对字段归并方式");
+        }
         for (var item : rule.writebacks()) {
             check(item != null && optionalId(item.sourceFieldId()) && optionalId(item.targetFieldId()), "反写字段标识无效");
         }

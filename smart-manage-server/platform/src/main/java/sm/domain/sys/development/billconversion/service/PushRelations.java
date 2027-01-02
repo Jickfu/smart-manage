@@ -119,7 +119,7 @@ class PushRelations {
                     readable ? row.originalQuantity().stripTrailingZeros().toPlainString() : null);
         }).toList();
         return new PushRelationVO(link.upstream() ? "UPSTREAM" : "DOWNSTREAM", link.key(), object.name(), link.id(), item.number(), item.editable(),
-                link.deleted(), history.name(), relation.getPublishedVersion(), relation.getCreateTime(), rows);
+                link.deleted(), history.name(), relation.getPublishedVersion(), relation.getCreateTime(), rows, relation.getId());
     }
 
     private Labels loadLabels(Release release) {

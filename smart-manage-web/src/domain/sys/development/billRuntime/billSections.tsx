@@ -1,4 +1,5 @@
 import type { HTMLAttributes } from 'react';
+import type { FormListOperation } from 'antd/es/form';
 import { standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import type { EditPageSection } from '@/domain/common/page/edit/editPageSection';
@@ -118,6 +119,8 @@ export function billSections(
     },
   ];
   const { layout } = definition;
+  // 父子表可分属不同卡片。每个表单独立登记子表操作，复制时保留原有 Form.List 行键与校验信息。
+  const entryLists = new Map<string, FormListOperation>();
   function addSection(control: BillControl, key: string) {
     const card = control.type === 'Card';
     const label =
@@ -137,6 +140,7 @@ export function billSections(
         !decorate && card && control.collapsible !== false && Boolean(control.defaultCollapsed),
       content: (editable) => (
         <BillLayout
+          entryLists={entryLists}
           definition={definition}
           control={control}
           editable={editable}

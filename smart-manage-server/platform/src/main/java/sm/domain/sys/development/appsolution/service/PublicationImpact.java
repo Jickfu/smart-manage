@@ -25,11 +25,16 @@ import sm.system.workflow.WorkflowDelivery;
 class PublicationImpact implements BillPublicationImpact {
     private final ConversionDelivery rules;
     private final ReportDelivery reports;
+    private final sm.domain.sys.development.billprint.contract.PrintDelivery prints;
     private final ObjectProvider<WorkflowDelivery> workflows;
 
     @Override
     public List<String> issues(String objectKey) {
-        return issues(Set.of(objectKey), Set.of(), Set.of(), Set.of());
+        var findings = new ArrayList<>(issues(Set.of(objectKey), Set.of(), Set.of(), Set.of()));
+        if (!prints.affected(Set.of(objectKey)).isEmpty()) {
+            findings.add("请在协同发布中一并重绑启用的打印模板");
+        }
+        return List.copyOf(findings);
     }
 
     List<String> issues(Set<String> changed, Collection<String> includedRules, Collection<String> includedReports, Set<String> changedRules) {

@@ -23,7 +23,7 @@ class PublicationImpactTests {
     private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
     private final ConversionDelivery rules = mock(ConversionDelivery.class);
     private final ReportDelivery reports = mock(ReportDelivery.class);
-    private final PublicationImpact impact = new PublicationImpact(rules, reports, beans.getBeanProvider(WorkflowDelivery.class));
+    private final PublicationImpact impact = new PublicationImpact(rules, reports, mock(sm.domain.sys.development.billprint.contract.PrintDelivery.class), beans.getBeanProvider(WorkflowDelivery.class));
 
     @Test
     void dependenciesBlockSinglePublicationAndOnlyAuthorizedOperatorsCanSeeKeys() {

@@ -18,6 +18,7 @@ import { useWorkspaceGroup } from '../useWorkspaceGroup';
 import type { WorkspaceEditor } from '../useWorkspaceNavigation';
 import { emptyReport, homeIssue, reportIssue, type Draft } from './designModel';
 import HomeFields from './HomeFields';
+import OutputDesignFiles from '../../delivery/OutputDesignFiles';
 import ReportFields from './ReportFields';
 
 interface Props {
@@ -166,7 +167,8 @@ function DesignDialog({
       ]);
     },
   });
-  const busy = mutation.isPending;
+  const [pendingImport, setPendingImport] = useState<File>();
+  const busy = mutation.isPending || !!pendingImport;
   const dirty = !!local;
   useEffect(() => {
     onEditing(dirty || busy);
@@ -221,7 +223,21 @@ function DesignDialog({
     <AppModal
       open
       title={title + ' · ' + application}
-      width={draft.kind === 'REPORT' ? 840 : 1010}
+      width={draft.kind === 'REPORT' ? 920 : 1010}
+      headerExtra={
+        draft.kind === 'REPORT' && (
+          <OutputDesignFiles
+            pending={pendingImport}
+            onSelect={setPendingImport}
+            kind="report"
+            application={application}
+            model={draft.definition}
+            canImport={canSave && !draft.id && !dirty}
+            disabled={busy}
+            onLoad={(definition) => setLocal({ ...draft, definition })}
+          />
+        )
+      }
       bodyMode="fixed"
       closeDisabled={busy}
       onCancel={close}
@@ -234,7 +250,7 @@ function DesignDialog({
             <Button
               type={dirty ? 'primary' : 'default'}
               disabled={!dirty || busy}
-              loading={busy && mutation.variables === 'save'}
+              loading={mutation.isPending && mutation.variables === 'save'}
               onClick={save}
             >
               保存草稿
@@ -244,7 +260,7 @@ function DesignDialog({
             <Button
               type={dirty ? 'default' : 'primary'}
               disabled={!publishable || busy}
-              loading={busy && mutation.variables === 'publish'}
+              loading={mutation.isPending && mutation.variables === 'publish'}
               onClick={publish}
             >
               发布

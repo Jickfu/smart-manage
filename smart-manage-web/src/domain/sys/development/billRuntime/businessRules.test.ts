@@ -17,6 +17,7 @@ import {
 import type { BillDefinition, BillRecord } from './types';
 import { bindRuleExpression, ruleColumns } from '../billDesign/ruleOptions';
 import { encodePackage } from '../billDesign/transfer';
+import { ruleEvaluation } from './ruleEvaluation';
 
 const base: BillRule = {
   id: 'limit',
@@ -122,6 +123,61 @@ function formFor(store: Record<string, unknown>): FormAccess {
   };
 }
 describe('单据业务规则', () => {
+  it('子行按稳定键读取父字段，父行合计只取自己的子行', () => {
+    const model = definition();
+    model.entities.push({
+      id: 'schedules',
+      key: 'plans',
+      name: '分期',
+      parentEntryId: 'entry',
+      fields: [
+        { id: 'plannedDays', key: 'days', name: '分期天数', type: 'INTEGER' },
+        { id: 'copiedAmount', key: 'amount', name: '上级金额', type: 'DECIMAL' },
+      ],
+    });
+    const columns = ruleColumns(model.entities);
+    const total = bindRuleExpression(
+      'sum(plans.days)',
+      columns,
+      columns.find((item) => item.value === 'days')!,
+      [],
+    );
+    const copied = bindRuleExpression(
+      'lines.amount',
+      columns,
+      columns.find((item) => item.value === 'copiedAmount')!,
+      [],
+    );
+    expect(total.error).toBeUndefined();
+    expect(copied.error).toBeUndefined();
+    model.rules = [
+      { ...duration, conditions: [], whenTrue: total.value, whenFalse: null },
+      {
+        ...duration,
+        id: 'copy',
+        targetId: 'copiedAmount',
+        conditions: [],
+        whenTrue: copied.value,
+        whenFalse: null,
+      },
+    ];
+    const first = { id: '71', values: { amount: '6' } };
+    const second = { clientKey: 'next', values: { amount: '5' } };
+    const plans = [
+      { parentRowKey: 'next', values: { days: '4' } },
+      { parentRowId: '71', values: { days: '2' } },
+      { parentRowKey: 'next', values: { days: '1' } },
+    ];
+    const plan = businessPlan(model);
+    const scope = ruleEvaluation(plan.columns!, plan.steps!, {
+      values: {},
+      entries: { lines: [first, second], plans },
+    });
+    expect(scope.read('days', first.values)).toBe('2');
+    expect(scope.read('days', second.values)).toBe('5');
+    expect(plans.map((row) => scope.read('copiedAmount', row.values))).toEqual(['5', '6', '5']);
+  });
+
   it.each(['HIDE', 'LOCK'] as const)(
     '%s 还原引用和仍在跟随的属性，保留手填值与既有行快照',
     (action) => {

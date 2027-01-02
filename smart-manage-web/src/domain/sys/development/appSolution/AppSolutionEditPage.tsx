@@ -143,7 +143,11 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     const keep = rows.filter((item) => !selected.includes(item.identity));
     const next = memberSelection(keep, resources);
     if (
-      next.bills.length + next.rules.length + next.reports.length + (next.flows?.length ?? 0) !==
+      next.bills.length +
+        next.rules.length +
+        next.reports.length +
+        (next.prints?.length ?? 0) +
+        (next.flows?.length ?? 0) !==
       keep.length
     ) {
       feedback.warning('成员仍被报表、流程或转换规则使用，请同时移除依赖它的成员');
@@ -225,6 +229,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             bills: members.bills,
             rules: members.rules,
             reports: members.reports,
+            ...(members.prints?.length ? { prints: members.prints } : {}),
             flows: members.flows,
           });
         }}
@@ -322,6 +327,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                   {members.rules.length}
                   {!!(members.reports.length || resources.some((item) => item.kind === 'REPORT')) &&
                     '　报表 ' + members.reports.length}
+                  {!!members.prints?.length && '　打印模板 ' + members.prints.length}
                   {hasFlows && '　流程 ' + (members.flows?.length ?? 0)}
                 </span>
                 {enabled && (

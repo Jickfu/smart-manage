@@ -1,8 +1,9 @@
+import { candidateValue } from './candidateValue';
 import { useId } from 'react';
 import { Alert, Descriptions, Form, Spin, Table } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
-import type { BillObjectDetail, BillObjectField } from '../billObject/types';
+import type { BillObjectDetail } from '../billObject/types';
 import { billSections } from '../billRuntime/billSections';
 import { formValuesFor } from '../billRuntime/billValues';
 import type { BillDefinition, BillRow } from '../billRuntime/types';
@@ -87,17 +88,6 @@ function MetadataBill({ target, result }: Props) {
   );
 }
 
-function fieldValue(field: BillObjectField, row: CandidateData) {
-  const value = row.values[field.key];
-  if (value == null) return '—';
-  if (typeof value === 'boolean') return value ? '是' : '否';
-  const text = (item: string) =>
-    row.references[field.key]?.find((option) => option.id === item)?.name ??
-    field.options.find((option) => option.value === item)?.label ??
-    item;
-  return Array.isArray(value) ? value.map(text).join('、') : text(value);
-}
-
 export default function CandidateBill({ target, result }: Props) {
   const head = result.head;
   if (!head) return null;
@@ -119,7 +109,7 @@ export default function CandidateBill({ target, result }: Props) {
                 ...target.fields.map((field) => ({
                   key: field.id,
                   label: field.name,
-                  children: fieldValue(field, head),
+                  children: candidateValue(field, head),
                 })),
               ]}
             />
@@ -143,7 +133,7 @@ export default function CandidateBill({ target, result }: Props) {
                 title: field.name,
                 width: 160,
                 ellipsis: true,
-                render: (_value: unknown, row: CandidateData) => fieldValue(field, row),
+                render: (_value: unknown, row: CandidateData) => candidateValue(field, row),
               }))}
             />
           ),

@@ -1,0 +1,30 @@
+{
+  "version": 0,
+  "definition": {
+    "key": "demo.procurement.progress_print",
+    "name": "订单履行明细",
+    "sourceKey": "demo.procurement.order_progress",
+    "sourceVersion": 1,
+    "purpose": "REPORT",
+    "enabled": true,
+    "preferred": true,
+    "paper": "A4",
+    "landscape": true,
+    "margin": 12,
+    "fontSize": 10,
+    "rowHeight": 24,
+    "title": "订单履行明细",
+    "footer": "按计量单位分别汇总",
+    "watermark": "",
+    "repeatHeader": true,
+    "pagePerBill": true,
+    "pagePerGroup": false,
+    "hideEmpty": true,
+    "subtotal": true,
+    "head": [],
+    "entryId": null,
+    "columns": [],
+    "childId": null,
+    "children": []
+  }
+}
