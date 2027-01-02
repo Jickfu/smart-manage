@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 9,
   "definition": {
     "objectKey": "demo.repair.equipment",
     "name": "设备档案",
@@ -11,7 +11,8 @@
         "tableName": "t_demo_repair_equipment",
         "fields": [
           { "id": "equipmentName", "key": "name", "name": "名称", "type": "TEXT", "column": "name", "maxLength": 100, "required": true },
-          { "id": "site", "key": "site", "name": "安装位置", "type": "TEXT", "column": "site", "maxLength": 100, "required": true }
+          { "id": "site", "key": "site", "name": "安装位置", "type": "TEXT", "column": "site", "maxLength": 100, "required": true },
+          { "id": "maintainedAt", "key": "maintainedAt", "name": "最近保养时间", "type": "DATETIME", "column": "maintained_at" }
         ]
       }
     ],
@@ -27,14 +28,16 @@
           "maxColumns": 4,
           "children": [
             { "id": "edit_equipmentName", "type": "Field", "fieldId": "equipmentName" },
-            { "id": "edit_site", "type": "Field", "fieldId": "site" }
+            { "id": "edit_site", "type": "Field", "fieldId": "site" },
+            { "id": "edit_maintainedAt", "type": "Field", "fieldId": "maintainedAt" }
           ]
         }
       ]
     },
     "listFields": [
       "equipmentName",
-      "site"
+      "site",
+      "maintainedAt"
     ],
     "operations": [
       "save",
@@ -46,7 +49,8 @@
       "structure": "FLAT",
       "scope": "ORGANIZATION",
       "lookupFields": [
-        "site"
+        "site",
+        "maintainedAt"
       ]
     }
   }

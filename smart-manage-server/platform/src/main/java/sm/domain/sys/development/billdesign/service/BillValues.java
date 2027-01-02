@@ -181,8 +181,7 @@ final class BillValues {
             return false;
         }
         if ("TEXT".equals(field.type())) {
-            int length = text.codePointCount(0, text.length());
-            return length <= Objects.requireNonNullElse(field.maxLength(), 255) && (length == 0 || rules == null || rules.minLength() == null || length >= rules.minLength());
+            return textLengthIssue(field, text) == null;
         }
         if (choice(field)) {
             return member(field, text, text.equals(retained));
@@ -212,6 +211,16 @@ final class BillValues {
         } catch (NumberFormatException | DateTimeParseException failure) {
             return false;
         }
+    }
+
+    static String textLengthIssue(Field field, String text) {
+        int length = text.codePointCount(0, text.length());
+        int maximum = Objects.requireNonNullElse(field.maxLength(), 255);
+        Integer minimum = field.rules() == null ? null : field.rules().minLength();
+        if (length > maximum) {
+            return field.name() + "最多填写 " + maximum + " 个字符";
+        }
+        return length > 0 && minimum != null && length < minimum ? field.name() + "最少填写 " + minimum + " 个字符" : null;
     }
 
     static boolean member(Field field, String value, boolean retained) {

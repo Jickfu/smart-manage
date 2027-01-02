@@ -8,7 +8,7 @@ import { PermissionActions } from '@/domain/common/page/access/PermissionActions
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
-import { openApp, syncOpenedAppName } from '@/services/navigationService';
+import { syncOpenedAppName } from '@/services/navigationService';
 import { appApi } from '../../base/app/api';
 import { appFields, appValues } from '../../base/app/appFields';
 import { appEnabledKeys, appSaveKeys, refreshAppQueries } from '../../base/app/appMutationKeys';
@@ -17,6 +17,7 @@ import { appQueryKeys } from '../../base/app/queryKeys';
 import { appWorkspaceApi } from './api';
 import type { WorkspaceApplication } from './types';
 import type { WorkspaceAccess } from './useWorkspaceAccess';
+import { useEnterApplication } from './useEnterApplication';
 
 interface Props {
   current?: WorkspaceApplication;
@@ -95,6 +96,7 @@ export default function WorkspaceApplicationActions(props: Props) {
   const [mode, setMode] = useState<EditMode>();
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
+  const enter = useEnterApplication();
   const client = useQueryClient();
   const command = useCommandMutation({
     mutationFn: appWorkspaceApi.changeStatus,
@@ -125,11 +127,6 @@ export default function WorkspaceApplicationActions(props: Props) {
           .then(() => undefined),
     });
   }
-  async function enter(application: string) {
-    const result = await openApp(application);
-    if (result.status === 'failed') feedback.fromError(result.error, '打开应用失败');
-    if (result.status === 'capacity-exceeded') feedback.warning('请先关闭部分应用');
-  }
   const actions: PermissionAction[] = [];
   if (access.createApp) {
     actions.push({ key: 'create', label: '新建应用', disabled, onClick: () => setMode('create') });
@@ -148,7 +145,7 @@ export default function WorkspaceApplicationActions(props: Props) {
       key: 'install',
       label: '安装方案',
       disabled,
-      onClick: access.navigation.install,
+      onClick: () => access.navigation.install(current && current.domain + '.' + current.app),
     });
   }
   if (current && access.reports.home) {

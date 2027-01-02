@@ -1,10 +1,11 @@
-import { Activity, useState } from 'react';
+import { Activity, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Empty, Flex, Segmented, Select, Spin, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import type { PageNoticeConfig } from '@/domain/common/component/PageNotice';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -24,6 +25,7 @@ import { sourceLabels } from '../billObject/types';
 import type { ObjectKind, WorkspaceApplication, WorkspaceKind, WorkspaceResource } from './types';
 import { kindLabels, useWorkspaceAccess, type WorkspaceAccess } from './useWorkspaceAccess';
 import { useWorkspaceBrowser, type WorkspaceBrowser } from './useWorkspaceBrowser';
+import { useWorkspaceLocation, type WorkspaceLocation } from './useWorkspaceLocation';
 import WorkspaceGroups from './WorkspaceGroups';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
@@ -144,6 +146,7 @@ interface ResourceListProps {
   onDraft: (draft?: LocalMenuDraft) => void;
   pending: boolean;
   setPending: (pending: boolean) => void;
+  readinessRequest: WorkspaceLocation;
 }
 
 function ResourceList({
@@ -157,6 +160,7 @@ function ResourceList({
   onDraft,
   pending,
   setPending,
+  readinessRequest,
 }: ResourceListProps) {
   const [operation, setOperation] = useState<GroupOperation>();
   const [related, setRelated] = useState<WorkspaceResource>();
@@ -265,6 +269,23 @@ function ResourceList({
   }
   const current = options.find((option) => option.value === application)!.item;
   const [readinessVisited, setReadinessVisited] = useState(false);
+  const feedback = useOperationFeedback();
+  function selectSection(value: WorkspaceSection) {
+    if (value === 'readiness') setReadinessVisited(true);
+    setSection(value);
+  }
+  useWorkspaceLocation(readinessRequest, (target) => {
+    if (draft || pending || navigation.editor) {
+      feedback.warning('请先完成当前编辑，再从方案执行结果打开投用检查');
+      return;
+    }
+    if (!access.readiness || !applications.has(target)) {
+      feedback.warning('目标应用或投用检查已不可用，请核对应用目录和权限');
+      return;
+    }
+    if (application !== target) browser.change({ application: target });
+    selectSection('readiness');
+  });
   const sectionOptions: { label: string; value: WorkspaceSection }[] = [
     { label: '资源', value: 'resources' },
   ];
@@ -294,12 +315,7 @@ function ResourceList({
           value={view}
           options={sectionOptions}
           disabled={pending}
-          onChange={(value) =>
-            leave(() => {
-              if (value === 'readiness') setReadinessVisited(true);
-              setSection(value);
-            })
-          }
+          onChange={(value) => leave(() => selectSection(value))}
         />
         <WorkspaceApplicationActions
           current={current}
@@ -525,6 +541,7 @@ export default function AppWorkspacePage(props: PageComponentProps) {
 function Catalog({
   appNumber,
   active,
+  context,
   tabKey,
   scope,
   access,
@@ -533,6 +550,7 @@ function Catalog({
   // 权限或目录查询阻断时会卸载编辑区。仅在本页当前身份下保留整份未保存编排及原版本。
   const [draft, setDraft] = useState<LocalMenuDraft>();
   const [pending, setPending] = useState(false);
+  const handledRef = useRef<string | undefined>(undefined);
   const { editor, closeEditor } = access.navigation;
   const [editing, setEditing] = useState(false);
   useBeforeCloseGuard(appNumber, tabKey, !!draft || pending || editing);
@@ -558,6 +576,9 @@ function Catalog({
       </Empty>
     );
   const options = applicationOptions(applications);
+  // 安装会刷新应用目录。等待当前目录落地后再定位，列表重建或普通页签激活不能重放旧请求。
+  const revision =
+    active && !catalog.isFetching && context?.intent === 'readiness' ? context.revision : undefined;
   return (
     <>
       {editor && options.some((option) => option.value === editor.application) && (
@@ -572,6 +593,7 @@ function Catalog({
       )}
       <ResourceList
         key={JSON.stringify([scope, options.map((option) => option.value)])}
+        readinessRequest={{ revision, target: context?.application, handledRef }}
         active={active}
         scope={scope}
         access={access}

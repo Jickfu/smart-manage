@@ -12,6 +12,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -218,7 +220,9 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> runtime.submit(new BillSaveForm(SOURCE, 1, 1L, null, null, day, forged.values(), Map.of("costs", rows), UUID.randomUUID())))
                     .isInstanceOf(BizException.class).hasMessageContaining("选择范围");
             // 旧编辑器即使带回最新草稿版本，缺少新格式能力也不能覆盖已保存的联动条件。
-            var oldDefinition = json.treeToValue(json.readTree(example("travel.bill.json")).required("definition"), BillDefinitionForm.class);
+            var oldModel = (ObjectNode) json.readTree(example("travel.bill.json")).required("definition");
+            oldModel.remove("listView");
+            var oldDefinition = json.treeToValue(oldModel, BillDefinitionForm.class);
             var current = designs.detail(new BillDesignForm(SOURCE, null, null));
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> designs.save(new BillDesignForm(SOURCE, current.version(), oldDefinition)))
                     .isInstanceOf(BizException.class).hasMessageContaining("编辑器");
@@ -231,14 +235,7 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
             status.setRollbackOnly();
             publishDesign(example("project_category.bill.json"), false);
             publishDesign(example("travel_project.bill.json"), false);
-            var definition = (ObjectNode) json.readTree(example("travel.bill.json")).required("definition");
-            definition.put("workflowEnabled", false);
-            String path = "travelHead_project.field:projectLimit";
-            ((ArrayNode) definition.at("/listView/advanced")).add(path);
-            ((ArrayNode) definition.at("/listView/columns")).addObject().put("id", "currentLimit").put("path", path).put("filterable", true);
-            var designs = context.getBean(BillDesignService.class);
-            var saved = designs.save(new BillDesignForm(null, null, json.treeToValue(definition, BillDefinitionForm.class), null, null, null, null, 9));
-            designs.publish(new BillDesignForm(SOURCE, saved.version(), null));
+            publishDesign(example("travel.bill.json"), false);
             long east = create(CATEGORY, "EAST", null, Map.of("name", "华东实施"));
             long project = create(PROJECT, "HZ", null, Map.of("name", "杭州交付", "category", Long.toString(east), "limitAmount", "6000.00"));
             long id = submitTravel(LocalDate.of(2030, 5, 1), Map.of("project", Long.toString(project)));
@@ -337,12 +334,17 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
         });
     }
 
-    @Test
-    void mixedPackageInstallsInDependencyOrderAndPushesTheRecordedLimitWithoutCopyingCostRows() {
-        var content = mixedPackage();
+    /** 对重新制作的方案和已交付的原包执行相同业务验证，避免样板与安装端各自演进后失配。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mixedPackageInstallsInDependencyOrderAndPushesTheRecordedLimitWithoutCopyingCostRows(boolean delivered) throws IOException {
+        var content = delivered ? Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("docs", "office", "master-data", "travel_project_suite-1.0.0.zip"))) : mixedPackage();
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             var plan = install(content, "SUCCESS");
+            assertThat(plan.application()).isEqualTo("demo.office");
+            assertThat(plan.directory()).isNull();
+            assertThat(plan.release()).isEqualTo("1.0.0");
             assertThat(plan.items()).extracting(SolutionStepVO::key).containsExactly(CATEGORY, PROJECT, TARGET, SOURCE, RULE);
             assertThat(plan.items()).extracting(SolutionStepVO::objectKind).containsExactly("MASTER_DATA", "MASTER_DATA", "BILL", "BILL", null);
             var runtime = context.getBean(BillRuntimeService.class);
@@ -378,6 +380,20 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
             var draft = gateway.read(TARGET, 1, pushed.id());
             assertThat(draft.head().values()).containsEntry("project", Long.toString(project)).containsEntry("applicationLimit", "6000.00");
             assertThat(draft.entries().get("costs")).isEmpty();
+            // 直接从安装后的申请列表比较当前值和快照。再次申请时应带入新上限。
+            long next = submitTravel(day, Map.of("project", Long.toString(project)));
+            assertThat(gateway.read(SOURCE, 1, next).head().values()).containsEntry("applicationLimit", "8600.00");
+            var list = new BillListForm();
+            list.setObjectKey(SOURCE);
+            list.setPublishedVersion(1);
+            list.setFilters("""
+                    [{"field":"travelHead_project.field:projectLimit","operator":"GT","value":"8000"},
+                     {"field":"col:colApplicationLimit","operator":"EQ","value":"6000"}]
+                    """);
+            assertThat(runtime.listPage(list).getRecords()).singleElement().satisfies(row -> {
+                assertThat(row.id()).isEqualTo(id);
+                assertThat(row.labels()).containsEntry("project.field:projectLimit", "8600.00");
+            });
             var changed = runtime.detail(new BillCommandForm(PROJECT, 1, project, null));
             runtime.disable(new MasterDataStateForm(PROJECT, 1, 1L, project, changed.version()));
             assertThat(runtime.referenceOptions(request).getRecords()).isEmpty();

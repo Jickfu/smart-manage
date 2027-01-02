@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 8,
   "definition": {
     "objectKey": "demo.office.travel",
     "name": "出差申请",
@@ -373,12 +373,20 @@
           "sortable": true,
           "format": "number",
           "align": "right"
+        },
+        {
+          "id": "currentLimit",
+          "path": "travelHead_project.field:projectLimit",
+          "title": "当前费用上限",
+          "width": 135,
+          "filterable": true,
+          "align": "right"
         }
       ],
       "quick": ["sys:number", "travelHead_reason"],
       "match": "CONTAINS",
       "common": ["sys:bizDate", "sys:billStatus"],
-      "advanced": ["travelHead_applicantId", "travelHead_estimatedAmount", "travelHead_project"],
+      "advanced": ["travelHead_applicantId", "travelHead_estimatedAmount", "travelHead_project", "travelHead_project.field:projectLimit"],
       "fixedFilters": [],
       "defaultFilters": []
     }

@@ -99,7 +99,7 @@ final class BillListQuery {
             if (sourceField.field() != null && !selected.containsKey(sourceField.field().id())) {
                 String alias = "item_" + selected.size();
                 selected.put(sourceField.field().id(), new Projection(sourceField, alias));
-                selection.append(", ").append(project(column)).append(" AS ").append(alias);
+                selection.append(", ").append(BillTableFields.projection(sourceField.field(), project(column), alias));
             }
         }
         String statement = selection + source + order(query) + " LIMIT ? OFFSET ?";
@@ -171,7 +171,7 @@ final class BillListQuery {
     /** 树展示和表格按节点筛选共用可见范围。只有维护本树时可查看本组织的停用记录。 */
     String visibleTreeNodes(long orgId, long userId, boolean own, List<Object> params) {
         Long owner = own ? Long.valueOf(orgId) : referenceOwner(orgId);
-        return "SELECT id,parent_id,number,name,enabled" + filteredSource(owner, userId, params) + (own ? "" : " AND enabled");
+        return "SELECT id,parent_id,number,CAST(name AS text) AS name,enabled" + filteredSource(owner, userId, params) + (own ? "" : " AND enabled");
     }
 
     private Long referenceOwner(long orgId) {

@@ -4,27 +4,18 @@ import RefSelector from '@/domain/common/component/RefSelector';
 import { useRoleRefSelector } from '@/domain/sys/base/role/refSelector/useRoleRefSelector';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { useReviewEditor } from './reviewContext';
-import type { Mapping, Reference } from './types';
-
-function identity(reference: Pick<Mapping, 'kind' | 'number'>) {
-  return reference.kind + ':' + reference.number;
-}
+import type { Reference } from './types';
+import { identity, type mappingState } from './mappings';
 
 const none: string[] = [];
 const pageSize = 20;
-export function ReferenceTable() {
+export function ReferenceTable({ selected, verified, pending }: ReturnType<typeof mappingState>) {
   const { review, settings, disabled, change } = useReviewEditor();
   const [requestedPage, setPage] = useState(1);
   const [pendingOnly, setPendingOnly] = useState(false);
   const [names, setNames] = useState<Record<string, string>>({});
   const users = useUserRefSelector({ title: '选择目标人员' });
   const roles = useRoleRefSelector({ excludedIds: none });
-  const selected = new Map(
-    settings.mappings.map((mapping) => [identity(mapping), mapping.targetId]),
-  );
-  const verified = new Map(
-    review.settings.mappings.map((mapping) => [identity(mapping), mapping.targetId]),
-  );
   // 同一编码在审批节点、办理节点和人员变量中可能重复出现，整份方案只提交一个目标。
   function assign(reference: Reference, id?: string, name?: string | null) {
     const mappings = settings.mappings.filter((item) => identity(item) !== identity(reference));
@@ -34,11 +25,6 @@ export function ReferenceTable() {
     }
     change({ mappings });
   }
-  function unresolved(reference: Reference) {
-    const id = selected.get(identity(reference));
-    return !id || (id === verified.get(identity(reference)) && !reference.targetName);
-  }
-  const pending = review.references.filter(unresolved);
   const rows = pendingOnly ? pending : review.references;
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(rows.length / pageSize)));
   return (

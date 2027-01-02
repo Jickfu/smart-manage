@@ -89,6 +89,7 @@ class SolutionReportPostgresTests extends BillConversionFixture {
             assertThat(selected.directory().homeReports()).containsExactly(REPORT);
             assertThat(selected.directory().homeVersion()).isEqualTo(1);
             assertThat(selected.directory().issue()).isNull();
+            assertThat(selected.previousVersions()).isEmpty();
             var first = solutions.publish(new SolutionPublishForm(selected.id(), selected.version(), "1.0.0", "交付金额统计",
                     Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 1), selected.directory().digest()));
 
@@ -101,8 +102,10 @@ class SolutionReportPostgresTests extends BillConversionFixture {
             var edit = designs.saveReport(new ReportForms.Save(report.id(), report.version(), count, null));
             designs.publishReport(new ReportForms.Publish(APP, edit.id(), edit.version()));
             var latest = solutions.detail(new SolutionIdForm(first.id()));
-            solutions.publish(new SolutionPublishForm(latest.id(), latest.version(), "1.1.0", "切换单据数",
+            assertThat(latest.previousVersions()).isEqualTo(Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 1, "HOME:" + APP, 1));
+            var second = solutions.publish(new SolutionPublishForm(latest.id(), latest.version(), "1.1.0", "切换单据数",
                     Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 2), latest.directory().digest()));
+            assertThat(second.previousVersions()).isEqualTo(Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 2, "HOME:" + APP, 2));
             return List.of(download(solutions, first.id(), "1.0.0"), download(solutions, first.id(), "1.1.0"));
         });
     }

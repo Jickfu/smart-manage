@@ -5,18 +5,24 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { appSolutionApi } from './api';
+import { InstallationActions } from './InstallationActions';
 import { ResultDetails } from './PlanDetails';
 import { appSolutionKeys } from './queryKeys';
+import type { Run } from './types';
 
 export function ExecutionDialog({
+  appNumber,
+  run,
   onClose,
   loading,
   children,
   onRecheck,
 }: {
+  appNumber: string;
+  run?: Run;
   onClose: () => void;
   loading?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
   onRecheck?: () => void;
 }) {
   return (
@@ -32,6 +38,7 @@ export function ExecutionDialog({
           <Button disabled={loading} onClick={onClose}>
             关闭
           </Button>
+          {run && <InstallationActions appNumber={appNumber} data={run} onNavigate={onClose} />}
           {onRecheck && (
             <Button type="primary" loading={loading} onClick={onRecheck}>
               重新核对候选
@@ -40,16 +47,18 @@ export function ExecutionDialog({
         </>
       }
     >
-      <div className="sm-app-modal-content">{children}</div>
+      <div className="sm-app-modal-content">{run ? <ResultDetails data={run} /> : children}</div>
     </AppModal>
   );
 }
 
 /** 已安装的候选只展示执行当时的版本和实际审批方案，不再按当前环境重新试算。 */
 export function ExecutionRecord({
+  appNumber,
   requestId,
   onClose,
 }: {
+  appNumber: string;
   requestId: string;
   onClose: () => void;
 }) {
@@ -63,13 +72,11 @@ export function ExecutionRecord({
   const error = getBlockingQueryError(query);
   const run = query.data?.records.find((item) => item.requestId === requestId);
   return (
-    <ExecutionDialog onClose={onClose}>
+    <ExecutionDialog appNumber={appNumber} run={error ? undefined : run} onClose={onClose}>
       {error ? (
         <RequestErrorState error={error} onRetry={() => void query.refetch()} />
       ) : query.isPending ? (
         <Spin />
-      ) : run ? (
-        <ResultDetails data={run} />
       ) : (
         <Alert type="warning" showIcon title="未找到该候选的执行记录" description={requestId} />
       )}

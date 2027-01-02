@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.support.SqlArrayValue;
 
@@ -89,6 +90,20 @@ final class BillTableFields {
         }
         return "ARRAY(SELECT ref.target_id::text FROM " + relationTable(ownerTable) + " ref WHERE ref.owner_id = " + ownerTable
                 + ".id AND ref.field_id = '" + field.id() + "' ORDER BY ref.sort)";
+    }
+
+    /** 只去掉返回列的长度和精度修饰，避免扩容改变 PostgreSQL 已预编译的结果类型。筛选和排序仍用原表达式。 */
+    static String projection(Field field, String expression, String alias) {
+        String value = switch (field.type()) {
+            case "TEXT" -> "CAST(" + expression + " AS text)";
+            case "DECIMAL" -> "CAST(" + expression + " AS numeric)";
+            default -> expression;
+        };
+        return value + " AS " + alias;
+    }
+
+    static String columns(String ownerTable, List<Field> fields) {
+        return fields.stream().map(field -> ", " + projection(field, expression(ownerTable, field), column(field))).collect(Collectors.joining());
     }
 
     static List<Object> parameters(Section entity, Map<String, Object> values) {

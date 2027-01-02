@@ -242,7 +242,8 @@ function SolutionTable({
           management || candidates
             ? undefined
             : {
-                expandedRowRender: (item) => 'items' in item && <ResultDetails data={item} />,
+                expandedRowRender: (item) =>
+                  'items' in item && <ResultDetails appNumber={appNumber} data={item} />,
               }
         }
         pageNum={page.pageNum}
@@ -251,7 +252,11 @@ function SolutionTable({
         total={page.total}
       />
       {execution && access.allowed && access.can(permissions.history) && (
-        <ExecutionRecord requestId={execution} onClose={() => setExecution(undefined)} />
+        <ExecutionRecord
+          appNumber={appNumber}
+          requestId={execution}
+          onClose={() => setExecution(undefined)}
+        />
       )}
     </>
   );
@@ -264,7 +269,7 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
   const [view, setView] = useState<View>('list');
   const [cleared, setCleared] = useState<string>();
   const application = context?.revision !== cleared ? context?.application : undefined;
-  const [open, setOpen] = useState(false);
+  const [installation, setInstallation] = useState<{ fromApplication?: string }>();
   const [source, setSource] = useState<ReviewSource>();
   const access = useSolutionAccess(permissions.list, permissions.plan);
   const [handled, setHandled] = useState<string>();
@@ -272,7 +277,8 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
   // 每次工作台导航只消费一次，不打断正在核准或重试的安装。
   if (installRevision && installRevision !== handled && !access.loading) {
     setHandled(installRevision);
-    if (access.allowed && !source && !open) setOpen(true);
+    if (access.allowed && !source && !installation)
+      setInstallation({ fromApplication: context?.fromApplication });
   }
   return (
     <>
@@ -283,21 +289,24 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
         view={view}
         changeView={setView}
         appNumber={appNumber}
-        openInstall={() => setOpen(true)}
+        openInstall={() => setInstallation({ fromApplication: application })}
         openCandidate={(id) => setSource({ id, retry: retries.current.get(id) })}
       />
       <InstallDialog
-        open={open && access.allowed}
+        appNumber={appNumber}
+        fromApplication={installation?.fromApplication}
+        open={!!installation && access.allowed}
         canInstall={access.allowed && access.can(permissions.install)}
         onReview={
           access.allowed && getDomainView(reviewView) && access.can(permissions.previewCandidate)
             ? setSource
             : undefined
         }
-        onClose={() => setOpen(false)}
+        onClose={() => setInstallation(undefined)}
       />
       {source && (
         <CandidateDialog
+          appNumber={appNumber}
           source={source}
           onClose={(retry) => {
             if (retry) {

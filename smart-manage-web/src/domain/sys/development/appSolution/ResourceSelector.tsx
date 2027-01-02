@@ -4,28 +4,31 @@ import { ResourcePicker } from '../delivery/ResourcePicker';
 import { resourceColumns } from '../delivery/resourceColumns';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { memberSelection, selectedResources, selectionError, type Resource } from './members';
+import {
+  memberSelection,
+  resourceDependencies,
+  selectedResources,
+  selectionError,
+  type Resource,
+} from './members';
+import type { MemberScope } from './memberScope';
 import type { Members } from './types';
 
 type ChangeFlow = (replacement: Resource) => void;
 
 function solutionColumns(options: Resource[], inSelector: boolean, changeFlow?: ChangeFlow) {
   const names = new Map(options.map((item) => [item.identity, item.name]));
-  function dependencies(item: Resource) {
-    if (item.references?.length) {
-      return item.references.map((key) => names.get('BILL:' + key) ?? key).join('、');
-    }
-    if (!item.source) return '—';
-    const endpoint = (key: string) =>
-      key === item.codeKey ? key + '（包外代码单据）' : (names.get('BILL:' + key) ?? key);
-    const source = endpoint(item.source);
-    if (item.target) return source + ' → ' + endpoint(item.target);
-    return [source, ...(item.rules ?? []).map((key) => names.get('RULE:' + key) ?? key)].join('、');
-  }
-  const columns = resourceColumns<Resource>(inSelector, {
+  return resourceColumns<Resource>(inSelector, {
     hint: (item) => {
-      if (item.source) return '同时加入 ' + dependencies(item);
-      if (item.references?.length) return '引用 ' + dependencies(item);
+      const links = resourceDependencies(item);
+      if (!links.length) return;
+      return links
+        .map(({ key, kind, scope }) => {
+          const label = names.get(kind + ':' + key) ?? key;
+          if (scope === 'code') return '包外代码单据 ' + label;
+          return (scope === 'required' ? '同时加入 ' : '引用 ') + label;
+        })
+        .join('、');
     },
     version: (item, label) => {
       if (item.kind !== 'FLOW' || !changeFlow) return label;
@@ -47,15 +50,6 @@ function solutionColumns(options: Resource[], inSelector: boolean, changeFlow?: 
       );
     },
   });
-  if (inSelector) return columns;
-  return [
-    ...columns,
-    {
-      title: '依赖资源',
-      dataIndex: 'source',
-      render: (_value: unknown, item: Resource) => dependencies(item),
-    },
-  ];
 }
 
 export function ResourceTable({
@@ -68,7 +62,7 @@ export function ResourceTable({
 }: {
   editable: boolean;
   options: Resource[];
-  rows: Resource[];
+  rows: MemberScope['rows'];
   selected: Key[];
   onSelect: (keys: Key[]) => void;
   onVersionChange: ChangeFlow;
@@ -77,7 +71,12 @@ export function ResourceTable({
     <EditableDetailTable<Resource>
       editable={editable}
       rowKey="identity"
-      columns={solutionColumns(options, false, editable ? onVersionChange : undefined)}
+      columns={[
+        ...solutionColumns(options, false, editable ? onVersionChange : undefined),
+        { title: '选入依据', dataIndex: 'reason', width: 220, ellipsis: true },
+        { title: '依赖资源', dataIndex: 'dependencies', ellipsis: true },
+      ]}
+      scroll={{ x: 1200 }}
       dataSource={rows}
       selectedRowKeys={selected}
       onSelectedRowKeysChange={onSelect}

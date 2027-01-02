@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 6,
+  "schemaVersion": 8,
   "definition": {
     "objectKey": "demo.repair.request",
     "name": "设备报修单",
@@ -34,10 +34,29 @@
               "version": 1,
               "nameFieldId": "equipmentName",
               "properties": [
-                { "id": "field:site", "name": "安装位置", "type": "TEXT" }
+                { "id": "field:site", "name": "安装位置", "type": "TEXT" },
+                { "id": "field:maintainedAt", "name": "最近保养时间", "type": "DATETIME" }
               ]
             }
           },
+          {
+            "id": "repairSite",
+            "key": "repairSite",
+            "name": "报修位置",
+            "type": "TEXT",
+            "column": "repair_site",
+            "maxLength": 100,
+            "rules": { "defaultSource": "REFERENCE", "defaultFieldId": "equipment", "referenceProperty": "field:site" }
+          },
+          {
+            "id": "maintainedAt",
+            "key": "maintainedAt",
+            "name": "最近保养时间",
+            "type": "DATETIME",
+            "column": "maintained_at",
+            "rules": { "defaultSource": "REFERENCE", "defaultFieldId": "equipment", "referenceProperty": "field:maintainedAt" }
+          },
+          { "id": "reportedAt", "key": "reportedAt", "name": "报修时间", "type": "DATETIME", "column": "reported_at", "required": true },
           {
             "id": "priority",
             "key": "priority",
@@ -69,6 +88,9 @@
           "maxColumns": 4,
           "children": [
             { "id": "edit_equipment", "type": "Field", "fieldId": "equipment" },
+            { "id": "edit_repairSite", "type": "Field", "fieldId": "repairSite" },
+            { "id": "edit_maintainedAt", "type": "Field", "fieldId": "maintainedAt" },
+            { "id": "edit_reportedAt", "type": "Field", "fieldId": "reportedAt" },
             { "id": "edit_priority", "type": "Field", "fieldId": "priority" },
             { "id": "edit_estimate", "type": "Field", "fieldId": "estimate" },
             { "id": "edit_issue", "type": "Field", "fieldId": "issue", "fullWidth": true, "multiline": true },
@@ -79,10 +101,32 @@
     },
     "listFields": [
       "equipment",
+      "repairSite",
+      "reportedAt",
       "priority",
       "estimate",
       "issue"
     ],
+    "listView": {
+      "columns": [
+        { "id": "number", "path": "sys:number", "link": true, "fixed": "left", "width": 168, "filterable": true, "sortable": true },
+        { "id": "bizDate", "path": "sys:bizDate", "width": 128, "filterable": true, "sortable": true },
+        { "id": "billStatus", "path": "sys:billStatus", "width": 110, "filterable": true, "sortable": true },
+        { "id": "equipment", "path": "equipment", "width": 160 },
+        { "id": "repairSite", "path": "repairSite", "width": 150, "filterable": true, "sortable": true },
+        { "id": "currentSite", "path": "equipment.field:site", "title": "当前安装位置", "width": 150, "filterable": true },
+        { "id": "reportedAt", "path": "reportedAt", "width": 182, "filterable": true, "sortable": true },
+        { "id": "priority", "path": "priority", "width": 110, "filterable": true, "sortable": true },
+        { "id": "estimate", "path": "estimate", "width": 130, "filterable": true, "sortable": true, "format": "number", "align": "right" },
+        { "id": "issue", "path": "issue", "filterable": true }
+      ],
+      "quick": ["sys:number", "issue", "repairSite"],
+      "match": "CONTAINS",
+      "common": ["sys:bizDate", "sys:billStatus", "priority"],
+      "advanced": ["equipment", "repairSite", "equipment.field:site", "reportedAt"],
+      "fixedFilters": [],
+      "defaultFilters": []
+    },
     "operations": [
       "save",
       "submit",

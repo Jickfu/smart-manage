@@ -1,6 +1,5 @@
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { appAccess } from '../../base/app/permissions';
 import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
@@ -11,6 +10,7 @@ import { appWorkspaceAccess } from './permissions';
 import { canReadPlans } from './release/access';
 import type { WorkspaceKind, WorkspaceResource } from './types';
 import { useWorkspaceNavigation } from './useWorkspaceNavigation';
+import { useWorkspaceEntryAccess } from './useWorkspaceEntryAccess';
 
 export const kindLabels = {
   BILL: '业务对象',
@@ -21,26 +21,17 @@ export const kindLabels = {
 } as const;
 
 export function useWorkspaceAccess(appNumber: string) {
-  const administrator = useUserStore(selectIsAdministrator);
+  const { administrator, workspace, menu, design, allowed, canReadMenus, designList, readiness } =
+    useWorkspaceEntryAccess();
   const navigation = useWorkspaceNavigation(appNumber);
-  const workspace = usePermissionAccess(administrator ? appWorkspaceAccess.prefix : undefined);
   const app = usePermissionAccess(administrator ? appAccess.prefix : undefined);
-  const menu = usePermissionAccess(administrator ? menuAccess.prefix : undefined);
-  const design = usePermissionAccess(administrator ? billDesignAccess.prefix : undefined);
   const object = usePermissionAccess(administrator ? billObjectAccess.prefix : undefined);
   const { ruleAccess: rule, solutionAccess: solution, flowAccess: flow } = navigation;
   const checks = [workspace, design, object, rule, solution, flow, app, menu];
   const loading = checks.some((check) => check.loading);
   const permissions = appWorkspaceAccess.permissions;
-  const canReadMenus =
-    workspace.can(permissions.menus) &&
-    [menuAccess.permissions.list, menuAccess.permissions.detail].every(menu.can);
-  const allowed =
-    administrator &&
-    [permissions.list, permissions.catalog, permissions.groups].every(workspace.can);
   const plans = canReadPlans(workspace, design, rule, menu, object);
   const savePlan = plans && workspace.can(permissions.saveReleasePlan);
-  const designList = design.can(billDesignAccess.permissions.list);
   const codeList = object.can(billObjectAccess.permissions.list);
   const codeDetail = codeList && object.can(billObjectAccess.permissions.detail);
   const catalog = design.can(billDesignAccess.permissions.catalog);
@@ -147,7 +138,7 @@ export function useWorkspaceAccess(appNumber: string) {
     changeStatus: (enabled: boolean) =>
       workspace.can(permissions.changeStatus) &&
       app.can(enabled ? appAccess.permissions.enable : appAccess.permissions.disable),
-    readiness: canReadMenus && readable.BILL && workspace.can(permissions.readiness),
+    readiness,
     initialize: workspace.can(permissions.initialize),
     formulas: {
       visible: workspace.can(permissions.formulaCatalog) && workspace.can(permissions.formulas),

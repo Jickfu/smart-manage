@@ -133,8 +133,8 @@ final class BillDraftCompatibility {
     private static String draftQuery(BillDefinitionForm installed, Section old, List<Field> projection) {
         String head = table(installed, installed.entities().getFirst());
         String source = table(installed, old);
-        String columns = projection.stream().map(field -> BillTableFields.expression(source, field) + " AS " + BillTableFields.column(field)).collect(Collectors.joining(", "));
-        String query = "SELECT " + head + ".id, " + head + ".org_id" + (columns.isEmpty() ? "" : ", " + columns) + " FROM " + source;
+        String columns = BillTableFields.columns(source, projection);
+        String query = "SELECT " + head + ".id, " + head + ".org_id" + columns + " FROM " + source;
         if (!source.equals(head)) {
             query += " JOIN " + head + " ON " + head + ".id = " + source + ".parent_id";
         }

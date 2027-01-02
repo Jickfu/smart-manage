@@ -182,7 +182,8 @@ export function useWorkspaceNavigation(appNumber: string) {
     flowAccess,
     ruleAccess,
     solutionAccess,
-    install: () => solution?.({ intent: 'install' }),
+    install: (fromApplication?: string) =>
+      solution?.({ intent: 'install', ...(fromApplication ? { fromApplication } : {}) }),
     solutions: (application: string) => solution?.({ application }),
   };
 }

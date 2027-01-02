@@ -84,6 +84,14 @@ class SolutionLedger implements SolutionOwnership {
             """, (row, index) -> new SolutionReleaseVO(row.getString(1), row.getString(2), row.getString(3), row.getTimestamp(4).toLocalDateTime()), id);
     }
 
+    /** 来源方案的成员基线随发布原子更新。编辑中的选择和成员独立换版均不能改变上次交付版本。 */
+    Map<String, Integer> publishedVersions(String lineage) {
+        return jdbc.query("""
+            SELECT kind,resource_key,local_version FROM t_sys_app_solution_member WHERE lineage=?
+            """, (row, index) -> Map.entry(row.getString(1) + ":" + row.getString(2), row.getInt(3)), lineage)
+                .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
     SolutionDownloadVO download(long id, String release) {
         var files = jdbc.query("""
             SELECT solution.number,version.archive FROM t_sys_app_solution_release version

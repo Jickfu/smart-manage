@@ -14,6 +14,11 @@
         "onNull": "ERROR"
       },
       {
+        "target": { "scope": "head", "fieldId": "reportedAt" },
+        "value": { "kind": "FIELD", "scope": "head", "fieldId": "reportedAt" },
+        "onNull": "ERROR"
+      },
+      {
         "target": { "scope": "head", "fieldId": "equipment" },
         "value": { "kind": "FIELD", "scope": "head", "fieldId": "equipment" },
         "onNull": "ERROR"

@@ -366,15 +366,15 @@ class BillObjectReferences {
         boolean batch = query.coversIds();
         long total = batch ? 0 : jdbc.queryForObject("SELECT count(*)" + source, Long.class, args.toArray());
         boolean history = model.hasMasterData() && purpose == Purpose.HISTORY;
-        var projection = new ArrayList<>(List.of("id", "number", name + " AS ref_name"));
+        var projection = new ArrayList<>(List.of("id", "number", "CAST(" + name + " AS text) AS ref_name"));
         projection.addAll(columns.values());
         if (history) {
             projection.add("NOT enabled");
         }
         args.add(query.pageSize());
         args.add((query.pageNum() - 1L) * query.pageSize());
-        // 写入时与停用互斥。只锁已通过当前权限、范围和状态筛选的目标记录。
-        String lock = model.hasMasterData() && (purpose == Purpose.VALIDATE || purpose == Purpose.RETAIN) ? " FOR SHARE OF candidate" : "";
+        // 外层 FROM 只有候选表。权限与范围条件保留在 WHERE 子查询中，写入时只锁定目标资料，与停用互斥。
+        String lock = model.hasMasterData() && (purpose == Purpose.VALIDATE || purpose == Purpose.RETAIN) ? " FOR SHARE" : "";
         var records = jdbc.query("SELECT " + String.join(", ", projection) + source + " ORDER BY number, id LIMIT ? OFFSET ?" + lock, (result, index) -> {
             var values = new LinkedHashMap<String, String>();
             int position = 4;

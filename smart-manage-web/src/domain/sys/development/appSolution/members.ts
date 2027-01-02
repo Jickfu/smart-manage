@@ -14,6 +14,11 @@ export function billApplication(key: string) {
   return key.split('.').slice(0, 2).join('.');
 }
 
+// 制品内同码资源按类型区分，流程换版仍是同一个成员。
+export function memberKey(item: Pick<Step, 'kind' | 'key'>) {
+  return item.kind + ':' + item.key;
+}
+
 // 流程编码允许包含分隔符，唯一的版本后缀只用于参照框和表格中的行身份。
 function flowIdentity(key: string, version: number) {
   return 'FLOW:' + key + ':' + version;
@@ -77,21 +82,40 @@ export function selectedResources(resources: Resource[], selected: Members): Res
   ];
 }
 
+type Dependency = {
+  kind: 'BILL' | 'RULE';
+  key: string;
+  scope: 'required' | 'reference' | 'code';
+};
+
+/** 参照框提示、自动选入和交付核对都按同一份直接依赖区分必选、可外置引用和代码单据。 */
+export function resourceDependencies(item: Resource) {
+  const result: Dependency[] = [];
+  for (const key of [item.source, item.target]) {
+    if (key) result.push({ kind: 'BILL', key, scope: key === item.codeKey ? 'code' : 'required' });
+  }
+  for (const key of item.rules ?? []) result.push({ kind: 'RULE', key, scope: 'required' });
+  for (const key of item.references ?? []) result.push({ kind: 'BILL', key, scope: 'reference' });
+  return result;
+}
+
 export function memberSelection(rows: readonly Resource[], options: Resource[]): Members {
   const bills = new Set(rows.filter((item) => item.kind === 'BILL').map((item) => item.key));
   const rules = new Set(rows.filter((item) => item.kind === 'RULE').map((item) => item.key));
   const reports = rows.filter((item) => item.kind === 'REPORT');
-  for (const report of reports) if (report.source) bills.add(report.source);
   const flows = rows.filter((item) => item.kind === 'FLOW');
-  // 先收集每个指定流程版本的依赖，再补齐规则两端单据。缺失的规则保留编码，供确认时定位。
-  for (const flow of flows) {
-    if (flow.source) bills.add(flow.source);
-    flow.rules?.forEach((key) => rules.add(key));
+  function includeRequired(item: Resource) {
+    for (const dependency of resourceDependencies(item)) {
+      if (dependency.scope !== 'required') continue;
+      const keys = dependency.kind === 'RULE' ? rules : bills;
+      keys.add(dependency.key);
+    }
   }
+  // 先收集每个指定流程版本的依赖，再补齐规则两端单据。缺失的规则保留编码，供确认时定位。
+  reports.forEach(includeRequired);
+  flows.forEach(includeRequired);
   for (const rule of options) {
-    if (rule.kind !== 'RULE' || !rules.has(rule.key)) continue;
-    if (rule.source && rule.codeKey !== rule.source) bills.add(rule.source);
-    if (rule.target && rule.codeKey !== rule.target) bills.add(rule.target);
+    if (rule.kind === 'RULE' && rules.has(rule.key)) includeRequired(rule);
   }
   return {
     bills: [...bills],
@@ -141,7 +165,5 @@ export function selectionError(rows: Resource[]) {
 export function publicationVersions(rows: Resource[], directory = false) {
   // 包含报表、流程或目录时全体成员使用类型前缀。首页随目录摘要确认，无需单独指定版本。
   const typed = directory || rows.some((item) => item.kind === 'FLOW' || item.kind === 'REPORT');
-  return Object.fromEntries(
-    rows.map((item) => [typed ? item.kind + ':' + item.key : item.key, item.version]),
-  );
+  return Object.fromEntries(rows.map((item) => [typed ? memberKey(item) : item.key, item.version]));
 }

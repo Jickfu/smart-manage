@@ -153,11 +153,14 @@ public abstract class BillConversionFixture {
     }
 
     protected void publishDesign(String document, boolean workflowEnabled) {
-        var node = (tools.jackson.databind.node.ObjectNode) json.readTree(document).required("definition");
+        var file = json.readTree(document);
+        var node = (tools.jackson.databind.node.ObjectNode) file.required("definition");
         node.put("workflowEnabled", workflowEnabled);
         var definition = json.treeToValue(node, BillDefinitionForm.class);
         var designs = context.getBean(BillDesignService.class);
-        var saved = designs.save(new BillDesignForm(null, null, definition));
+        // 按样板声明的格式模拟导入，未声明格式的手写用例继续走旧客户端校验。
+        Integer supported = file.has("schemaVersion") ? file.required("schemaVersion").intValue() : null;
+        var saved = designs.save(new BillDesignForm(null, null, definition, null, null, null, null, supported));
         designs.publish(new BillDesignForm(definition.objectKey(), saved.version(), null));
     }
 

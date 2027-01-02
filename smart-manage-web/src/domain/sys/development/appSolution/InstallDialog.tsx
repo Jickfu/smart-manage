@@ -1,4 +1,4 @@
-import { Button, Flex, Spin, Upload } from 'antd';
+import { Alert, Button, Flex, Spin, Upload } from 'antd';
 import InboxOutlined from '@ant-design/icons/InboxOutlined';
 import { backfillIssue } from '../delivery/evolution';
 import AppModal from '@/domain/common/component/AppModal';
@@ -6,6 +6,7 @@ import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { appSolutionApi } from './api';
+import { InstallationActions } from './InstallationActions';
 import { archiveLimit, encodeArchive, preflightIssues } from './archive';
 import { useInstallation } from './useInstallation';
 import { PlanDetails, ResultDetails } from './PlanDetails';
@@ -13,11 +14,15 @@ import type { ReviewSource } from './review/types';
 import { useDesignCatalog } from './useDesignCatalog';
 
 export function InstallDialog({
+  appNumber,
+  fromApplication,
   open,
   onClose,
   canInstall,
   onReview,
 }: {
+  appNumber: string;
+  fromApplication?: string;
   open: boolean;
   onClose: () => void;
   canInstall: boolean;
@@ -30,7 +35,7 @@ export function InstallDialog({
     networkMode: 'always',
     mutationFn: async (file: File) => {
       const content = await encodeArchive(file);
-      return { content, result: await appSolutionApi.plan(content) };
+      return { content, fromApplication, result: await appSolutionApi.plan(content) };
     },
   });
   const current = plan.data;
@@ -41,6 +46,7 @@ export function InstallDialog({
     !!current &&
     current.result.previous !== current.result.release &&
     current.result.items.some((item) => item.kind === 'FLOW');
+  const directMode = canInstall ? 'install' : 'preview';
   const issues = current && design.data ? preflightIssues(current.result, design.data) : [];
   const permissionIssue =
     current && !readOnly && canInstall && backfillIssue(current.result.items, design.backfill);
@@ -75,7 +81,7 @@ export function InstallDialog({
     if (!design.data || !current) return <Spin />;
     return (
       <PlanDetails
-        reviewMode={canReview ? 'available' : undefined}
+        mode={canReview ? 'review' : directMode}
         plan={current.result}
         issues={issues}
         catalog={design.data}
@@ -109,6 +115,9 @@ export function InstallDialog({
         <p className="ant-upload-hint">
           最大 2 MiB，仅选择可信来源的方案包。上传后先预检，不会直接安装。
         </p>
+        {fromApplication && (
+          <p className="ant-upload-hint">从 {fromApplication} 打开，安装目标以方案包为准。</p>
+        )}
       </Upload.Dragger>
     );
   }
@@ -127,6 +136,7 @@ export function InstallDialog({
           <Button disabled={busy} onClick={close}>
             {run || uncertain || readOnly ? '关闭' : '取消'}
           </Button>
+          {run && <InstallationActions appNumber={appNumber} data={run} onNavigate={close} />}
           {current && !uncertain && !run && (
             <Button disabled={busy} onClick={reset}>
               重新选包
@@ -179,6 +189,21 @@ export function InstallDialog({
         <div className="sm-app-modal-content">
           <Flex vertical gap="small">
             {install.progress}
+            {!run &&
+              current.fromApplication &&
+              current.fromApplication !== current.result.application && (
+                <Alert
+                  showIcon
+                  type="warning"
+                  title={
+                    '安装目标为 ' +
+                    current.result.application +
+                    '，与工作台选择的 ' +
+                    current.fromApplication +
+                    ' 不同'
+                  }
+                />
+              )}
             {renderDetails()}
           </Flex>
         </div>

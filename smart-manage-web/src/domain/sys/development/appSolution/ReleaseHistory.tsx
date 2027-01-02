@@ -1,13 +1,15 @@
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
 import { useState } from 'react';
-import { Alert, Form, Input, Button } from 'antd';
-import { DirectorySelection } from './DirectoryDetails';
+import { Form, Input, Button } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { FormFieldGrid, FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { appSolutionApi } from './api';
+import { publicationVersions } from './members';
+import type { MemberScope } from './memberScope';
+import { PublicationReview } from './PublicationReview';
 import type { Detail, Publish, Release } from './types';
 
 export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDownload: boolean }) {
@@ -60,33 +62,28 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
 
 export function PublishModal({
   detail,
-  versions,
-  typed,
-  directory,
+  scope,
   busy,
   onClose,
   onPublish,
 }: {
   detail: Detail;
-  versions: Publish['versions'];
-  typed: Publish['versions'];
-  directory: Detail['directory'];
+  scope: MemberScope;
   busy: boolean;
   onClose: () => void;
   onPublish: (args: Publish) => void;
 }) {
   const [form] = Form.useForm<Pick<Publish, 'release' | 'description'>>();
+  const directory = detail.directory;
   const [include, setInclude] = useState(!!directory?.owned);
-  // 目录可展开时预留核对区，勾选前后保持标题和页脚位置不变。
-  const hasDirectoryTable = !!directory && !directory.issue;
   const missing = directory?.homeReports?.filter((key) => !detail.reports.includes(key)) ?? [];
   const blocked = include && (!directory?.digest || !!missing.length);
   return (
     <AppModal
       open
       title={'发布方案 · ' + detail.name}
-      width={hasDirectoryTable ? 840 : 600}
-      bodyMode={hasDirectoryTable ? 'fixed' : 'scroll'}
+      width={1000}
+      bodyMode="fixed"
       onCancel={onClose}
       closeDisabled={busy}
       footer={
@@ -111,27 +108,15 @@ export function PublishModal({
           onPublish({
             id: detail.id,
             version: detail.version,
-            versions: include ? typed : versions,
+            versions: publicationVersions(scope.rows, include),
             ...(include && directory?.digest ? { directoryDigest: directory.digest } : {}),
             release: values.release,
             description: values.description?.trim(),
           })
         }
       >
-        {!!detail.flows?.length && (
-          <Alert
-            showIcon
-            type="info"
-            title="目标环境须先映射并核准以下流程，再确认安装或升级"
-            description={detail.flows.map(({ key, version }) => (
-              <div key={key}>
-                {key} · V{version}
-              </div>
-            ))}
-          />
-        )}
-        <FormFieldGrid maxColumns={2}>
-          <FormFieldCell fullWidth>
+        <FormFieldGrid maxColumns={3}>
+          <FormFieldCell>
             <Form.Item
               label="方案版本"
               name="release"
@@ -157,22 +142,20 @@ export function PublishModal({
               />
             </Form.Item>
           </FormFieldCell>
-          <FormFieldCell fullWidth>
+          <FormFieldCell columnSpan={2}>
             <Form.Item name="description" label="发布说明" className="sm-edit-field-content">
-              <Input.TextArea rows={3} maxLength={500} showCount />
+              <Input.TextArea rows={2} maxLength={500} showCount />
             </Form.Item>
           </FormFieldCell>
         </FormFieldGrid>
-        {directory && (
-          <DirectorySelection
-            directory={directory}
-            members={[...detail.bills, ...detail.reports]}
-            missing={missing}
-            include={include}
-            onChange={setInclude}
-            disabled={busy}
-          />
-        )}
+        <PublicationReview
+          detail={detail}
+          scope={scope}
+          missing={missing}
+          include={include}
+          onInclude={setInclude}
+          busy={busy}
+        />
       </Form>
     </AppModal>
   );

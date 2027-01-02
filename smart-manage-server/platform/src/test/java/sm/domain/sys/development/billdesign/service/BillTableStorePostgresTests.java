@@ -11,6 +11,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.postgresql.PGConnection;
+import org.springframework.jdbc.core.ConnectionCallback;
 
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
@@ -79,6 +81,43 @@ class BillTableStorePostgresTests {
         });
         assertFalse(exists(headTable));
         assertFalse(exists(entryTable));
+    }
+
+    @Test
+    void wideningPreservesPreparedListAndAggregateReadsOnTheSameConnection() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long id = store.save(initial, ORG, USER, add(), false);
+            // 只在本次独占事务的连接上强制首次读取即服务端预编译，避免依赖驱动默认的热身次数。
+            database.jdbc.execute((ConnectionCallback<Void>) connection -> {
+                connection.unwrap(PGConnection.class).setPrepareThreshold(1);
+                return null;
+            });
+            var query = new BillListForm();
+            var before = store.listPage(initial, ORG, USER, query).getRecords().getFirst();
+            var saved = store.detail(initial, ORG, USER, id);
+            var plans = freezeReads();
+            assertEquals(3, plans.size(), "列表、单头和分录均应有可复用的服务端预编译语句");
+
+            var widened = definition(300, null, 20, 4);
+            store.install(initial, widened);
+            plans.forEach(database.jdbc::execute);
+            assertEquals(before, store.listPage(widened, ORG, USER, query).getRecords().getFirst());
+            var current = store.detail(widened, ORG, USER, id);
+            assertEquals(saved.values(), current.values());
+            assertEquals("12345678912345.0100", current.entries().get("cost").getLast().values().get("amount"));
+        });
+    }
+
+    /** 用原查询名在扩容后直接执行，防止驱动重新编译 SQL 掩盖返回类型变化。 */
+    private List<String> freezeReads() {
+        // PostgreSQL 在读取行之前就会校验返回类型，空参数足以触发检查。实际字段值由上层查询验证。
+        return database.jdbc.queryForList("""
+                SELECT format('EXECUTE %I(%s)', name, array_to_string(array_fill('NULL'::text, ARRAY[cardinality(parameter_types)]), ','))
+                FROM pg_prepared_statements
+                WHERE starts_with(statement, 'SELECT ') AND strpos(statement, ?) > 0 AND strpos(statement, ' AS ') > 0
+                """, String.class, headTable);
     }
 
     @Test
@@ -538,6 +577,10 @@ class BillTableStorePostgresTests {
     }
 
     private BillDefinitionForm definition(int length, Boolean required) {
+        return definition(length, required, 16, 2);
+    }
+
+    private BillDefinitionForm definition(int length, Boolean required, int precision, int scale) {
         List<Field> fields = new ArrayList<>(List.of(
                 new Field("reason", "reason", COMMENT, "TEXT", "order", false, length, null, null, null, null, null, null, null),
                 new Field("count", "count", "次数", "INTEGER", "cnt", false, null, null, null, null, null, null, null, null),
@@ -550,7 +593,7 @@ class BillTableStorePostgresTests {
             fields.add(new Field("extra", "extra", "备注", "TEXT", "extra", required, null, null, null, null, null, null, null, null));
         }
         Section head = new Section("headId", "head", "申请", headTable, fields);
-        Field amount = new Field("money", "amount", "金额", "DECIMAL", "amount", true, null, 16, 2, null, null, null, null, null);
+        Field amount = new Field("money", "amount", "金额", "DECIMAL", "amount", true, null, precision, scale, null, null, null, null, null);
         Section detail = new Section("entries", "cost", "费用", entryTable, List.of(amount));
         return new BillDefinitionForm("verify.office.sample", "申请", List.of(head, detail), null, List.of("reason"), List.of("save", "submit", "delete"), List.of(), null);
     }

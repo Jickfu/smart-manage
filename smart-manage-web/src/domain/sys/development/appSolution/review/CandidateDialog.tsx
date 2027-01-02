@@ -13,7 +13,6 @@ import { appSolutionApi } from '../api';
 import { preflightIssues } from '../archive';
 import { ExecutionDialog } from '../ExecutionDialog';
 import { useInstallation } from '../useInstallation';
-import { ResultDetails } from '../PlanDetails';
 import { appSolutionAccess } from '../permissions';
 import { appSolutionKeys } from '../queryKeys';
 import { useDesignCatalog } from '../useDesignCatalog';
@@ -40,10 +39,14 @@ export function CandidateStatus({ status }: { status: Candidate['status'] }) {
   return <Tag color={colors[status]}>{labels[status]}</Tag>;
 }
 
-type Props = { source: ReviewSource; onClose: (retry?: InstallCandidate) => void };
+type Props = {
+  appNumber: string;
+  source: ReviewSource;
+  onClose: (retry?: InstallCandidate) => void;
+};
 const emptySettings: Settings = { mappings: [], routes: [], samples: [], authorizations: [] };
 
-export function CandidateDialog({ source, onClose }: Props) {
+export function CandidateDialog({ appNumber, source, onClose }: Props) {
   const existing = 'id' in source;
   const access = useSolutionAccess(
     permissions.list,
@@ -107,6 +110,7 @@ export function CandidateDialog({ source, onClose }: Props) {
   const available = !error && access.allowed ? catalog.data : undefined;
   return (
     <Workspace
+      appNumber={appNumber}
       key={existing ? source.id : source.digest}
       source={source}
       onClose={onClose}
@@ -153,6 +157,7 @@ async function execute(command: Command) {
 }
 
 function Workspace({
+  appNumber,
   source,
   initial,
   onClose,
@@ -371,14 +376,14 @@ function Workspace({
   if (run) {
     return (
       <ExecutionDialog
+        appNumber={appNumber}
+        run={run}
         onClose={close}
         loading={busy}
         onRecheck={
           run.status === 'FAILED' && can(permissions.candidateDetail) ? recheck : undefined
         }
-      >
-        <ResultDetails data={run} />
-      </ExecutionDialog>
+      />
     );
   }
   const action = plan.previous ? '升级并切换' : '安装并切换';
@@ -507,6 +512,11 @@ function Workspace({
                   approved
                     ? '已核准，尚未生效。当前单据、流程与授权保持不变。'
                     : '保存候选和核准均不会安装方案、授权或切换现有审批。'
+                }
+                description={
+                  can(permissions.candidates) && can(permissions.candidateDetail)
+                    ? '已保存的候选可以从“审核候选”继续处理。'
+                    : undefined
                 }
               />
             ))}

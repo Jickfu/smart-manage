@@ -12,13 +12,21 @@ import { orgQueryKeys } from '@/domain/sys/base/org/queryKeys';
 import { OperationType } from '@/domain/common/page/types';
 import * as domainViews from '@/domain/common/registry/domainExtensions';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { componentRegistry } from '@/domain/common/registry/componentRegistry';
 import { useUserStore } from '@/stores/user';
+import { useWorkbenchStore } from '@/stores/workbench';
+import * as navigation from '@/services/navigationService';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import * as applications from '@/domain/sys/base/app/api';
+import { appQueryKeys } from '@/domain/sys/base/app/queryKeys';
+import { menuAccess } from '@/domain/sys/base/menu/permissions';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import { permissionQueryKeys } from '@/domain/sys/base/permission/queryKeys';
 import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { quickLaunchQueryKeys } from '@/domain/sys/base/user/quickLaunchApi';
 import { billDesignAccess } from '../billDesign/permissions';
+import { appWorkspaceAccess } from '../appWorkspace/permissions';
+import workspacePages from '../appWorkspace/pageRegistration';
 import { billDesignApi } from '../billDesign/api';
 import { billDesignKeys } from '../billDesign/queryKeys';
 import { newDefinition } from '../billDesign/model';
@@ -27,8 +35,11 @@ import { appSolutionApi } from './api';
 import AppSolutionEditPage from './AppSolutionEditPage';
 import AppSolutionListPage from './AppSolutionListPage';
 import { CandidateDialog } from './review/CandidateDialog';
-import type { Candidate, Review } from './review/types';
+import { ReviewTabs } from './review/ReviewTabs';
+import type { Candidate, Review, Route } from './review/types';
 import { InstallDialog } from './InstallDialog';
+import { ExecutionDialog } from './ExecutionDialog';
+import { ResultDetails } from './PlanDetails';
 import { refreshInstallation } from './installCache';
 import { appSolutionAccess } from './permissions';
 import { appSolutionKeys } from './queryKeys';
@@ -55,6 +66,7 @@ const rule = {
 };
 const solution: Detail = {
   ...info,
+  previousVersions: {},
   id: '9007199254740993',
   version: 6,
   latest: release.release,
@@ -132,9 +144,11 @@ beforeEach(() => {
     definitions: [newDefinition('demo.office', 'travel', '出差申请', 't_demo_travel')],
   };
   vi.spyOn(appSolutionApi, 'plan').mockResolvedValue(plan);
+  vi.spyOn(applications, 'fetchApps').mockResolvedValue([]);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  delete componentRegistry[componentKeys.appWorkspace];
   host.remove();
   client.clear();
   useUserStore.getState().clearUser();
@@ -199,15 +213,27 @@ it('工作台安装意图按导航修订只自动打开一次', async () => {
     records: [],
   });
   const page = (revision: string) => (
-    <AppSolutionListPage {...app} context={{ revision, intent: 'install' }} />
+    <AppSolutionListPage
+      {...app}
+      context={{ revision, intent: 'install', fromApplication: 'demo.repair' }}
+    />
   );
   await render(page('1'));
   await waitFor(() => expect(document.body.textContent).toContain('点击或拖入 ZIP'));
   await click(buttons('取消').at(-1)!);
   await render(page('1'));
   await waitFor(() => expect(document.body.textContent).not.toContain('点击或拖入 ZIP'));
+  await click(buttons('导入方案包')[0]!);
+  await waitFor(() => expect(document.body.textContent).toContain('点击或拖入 ZIP'));
+  expect(document.body.textContent).not.toContain('从 demo.repair 打开');
+  await click(buttons('取消').at(-1)!);
   await render(page('2'));
   await waitFor(() => expect(document.body.textContent).toContain('点击或拖入 ZIP'));
+  expect(document.body.textContent).toContain('从 demo.repair 打开');
+  await choosePackage();
+  expect(document.body.textContent).toContain(
+    '安装目标为 demo.office，与工作台选择的 demo.repair 不同',
+  );
 });
 
 it('由工作台打开时四类列表都精确限定应用，切换应用重新查询', async () => {
@@ -514,9 +540,11 @@ it('安装预检展开字段回填计划，不显示样例，缺少回填授权�
     ['current-user-permissions', billDesignAccess.prefix],
     [billDesignAccess.permissions.catalog],
   );
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   expect(document.body.textContent).toContain('当前账号缺少存量数据处理权限');
+  expect(document.body.textContent).toContain('1 项存量回填');
+  expect(document.body.textContent).toContain('预检发现 1 项问题');
   expect(buttons('安装')[0]?.disabled).toBe(true);
   const row = Array.from(document.querySelectorAll('tr')).find((item) =>
     item.textContent?.includes('存量回填 1 项'),
@@ -544,11 +572,12 @@ it('未装配工作流时流程包不显示安装入口，可查看依赖、反�
     },
   ];
   const install = vi.spyOn(appSolutionApi, 'install');
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   expect(document.body.textContent).toContain('仅允许预检');
   expect(document.body.textContent).not.toContain('首次安装预检通过');
   expect(document.body.textContent).toContain('无 → 待核准');
+  expect(document.body.textContent).toContain('1 个流程，核准后在安装时切换审批，1 项影响说明');
   expect(document.body.textContent).not.toContain('V0');
   expect(buttons('安装')).toHaveLength(0);
   await click(
@@ -747,6 +776,25 @@ it('编辑中保留原版本成员，存在未保存修改时不能发布', asyn
   expect(input.value).toBe('手工修订');
 });
 
+function showWorkspaceMenu() {
+  componentRegistry[componentKeys.appWorkspace] = workspacePages.find(
+    (page) => page.componentKey === componentKeys.appWorkspace,
+  )!;
+  client.setQueryData(menuQueryKeys.userByApp(app.appNumber), {
+    routes: [
+      {
+        level: 1,
+        number: 'app_workspace',
+        targetType: 'INTERNAL_PAGE',
+        component: componentKeys.appWorkspace,
+      },
+    ],
+  });
+  for (const access of [appWorkspaceAccess, menuAccess]) {
+    client.setQueryData(['current-user-permissions', access.prefix], ['*']);
+  }
+}
+
 it('首次创建需明确确认，展示目录来源与现场变更', async () => {
   plan.directory = {
     create: true,
@@ -766,8 +814,13 @@ it('首次创建需明确确认，展示目录来源与现场变更', async () =
   const install = vi.spyOn(appSolutionApi, 'install').mockResolvedValue(run);
   vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   vi.spyOn(client, 'refetchQueries').mockResolvedValue();
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  const close = vi.fn();
+  const locate = vi.spyOn(useWorkbenchStore.getState(), 'addContentTab').mockReturnValue('opened');
+  showWorkspaceMenu();
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={close} />);
   await choosePackage();
+  expect(document.body.textContent).toContain('新建，暂不上线');
+  expect(buttons('投用检查')).toHaveLength(0);
   const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((node) =>
     node.textContent?.includes('应用与菜单'),
   )!;
@@ -781,6 +834,59 @@ it('首次创建需明确确认，展示目录来源与现场变更', async () =
   await waitFor(() =>
     expect(install.mock.calls[0]?.[0]).toMatchObject({ createApplication: true }),
   );
+  await waitFor(() => expect(buttons('投用检查')).toHaveLength(1));
+  expect(buttons('进入应用')).toHaveLength(0);
+  await click(buttons('投用检查')[0]!);
+  expect(locate).toHaveBeenCalledWith(
+    app.appNumber,
+    expect.objectContaining({
+      componentKey: componentKeys.appWorkspace,
+      context: { intent: 'readiness', revision: expect.any(String), application: 'demo.office' },
+    }),
+    'locate',
+  );
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('已安装记录仅能打开当前用户可见的同领域应用，打开失败时保留结果', async () => {
+  const close = vi.fn();
+  const enter = vi
+    .spyOn(navigation, 'openApp')
+    .mockResolvedValueOnce({ status: 'capacity-exceeded' })
+    .mockResolvedValue({ status: 'activated' });
+  const apps = (domainNumber: string) => [{ appList: [{ domainNumber, number: 'office' }] }];
+  client.setQueryData(appQueryKeys.domainApps(), apps('another'));
+  await render(<ExecutionDialog appNumber={app.appNumber} run={run} onClose={close} />);
+  expect(buttons('投用检查')).toHaveLength(0);
+  expect(buttons('进入应用')).toHaveLength(0);
+  await act(async () => {
+    client.setQueryData(appQueryKeys.domainApps(), apps('demo'));
+  });
+  await waitFor(() => expect(buttons('进入应用')).toHaveLength(1));
+  await click(buttons('进入应用')[0]!);
+  expect(enter).toHaveBeenCalledWith('office');
+  expect(close).not.toHaveBeenCalled();
+  await click(buttons('进入应用')[0]!);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('菜单可见但没有投用检查权限时不提供定位，失败回执不提供业务入口', async () => {
+  showWorkspaceMenu();
+  client.setQueryData(
+    ['current-user-permissions', appWorkspaceAccess.prefix],
+    Object.values(appWorkspaceAccess.permissions).filter(
+      (code) => code !== appWorkspaceAccess.permissions.readiness,
+    ),
+  );
+  client.setQueryData(appQueryKeys.domainApps(), [
+    { appList: [{ domainNumber: 'demo', number: 'office' }] },
+  ]);
+  await render(<ResultDetails appNumber={app.appNumber} data={run} />);
+  expect(buttons('投用检查')).toHaveLength(0);
+  expect(buttons('进入应用')).toHaveLength(1);
+  await render(<ResultDetails appNumber={app.appNumber} data={{ ...run, status: 'FAILED' }} />);
+  expect(buttons('进入应用')).toHaveLength(0);
+  expect(buttons('投用检查')).toHaveLength(0);
 });
 
 it('只读预检展示阻断项，不能提交有冲突的方案', async () => {
@@ -826,7 +932,7 @@ it('只读预检展示阻断项，不能提交有冲突的方案', async () => {
     changes: [...item.changes, '创建表 t_demo_travel_cost', '创建同行人员关系表'],
   }));
   const install = vi.spyOn(appSolutionApi, 'install');
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   expect(document.body.textContent).toContain('出差申请已有本地草稿');
   expect(document.body.textContent).toContain('来源 V8');
@@ -884,7 +990,7 @@ it('纯资料预检展示资料类型与范围', async () => {
       objectKind: 'MASTER_DATA',
     },
   ];
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   await waitFor(() => expect(document.body.textContent).toContain('基础资料'));
   await click(
@@ -936,7 +1042,7 @@ it('安装已回滚且刷新执行记录失败时不提示操作成功', async (
     message: '方案已回滚',
   });
   vi.spyOn(client, 'invalidateQueries').mockRejectedValueOnce(new Error());
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   await click(buttons('安装')[0]!);
   await click(buttons('安装').at(-1)!);
@@ -948,10 +1054,13 @@ it('安装已回滚且刷新执行记录失败时不提示操作成功', async (
 
 it('安装确认框打开后撤权，保留的回调不能执行原命令', async () => {
   const install = vi.spyOn(appSolutionApi, 'install');
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   await click(buttons('安装')[0]!);
-  await render(<InstallDialog open canInstall={false} onClose={vi.fn()} />);
+  await render(
+    <InstallDialog appNumber={app.appNumber} open canInstall={false} onClose={vi.fn()} />,
+  );
+  expect(document.body.textContent).toContain('当前权限仅允许预检');
   await click(buttons('安装').at(-1)!);
   await waitFor(() => expect(document.body.textContent).toContain('安装条件已变化'));
   expect(install).not.toHaveBeenCalled();
@@ -960,7 +1069,7 @@ it('安装确认框打开后撤权，保留的回调不能执行原命令', asyn
 it('更高版本沿用全部成员时仍须确认切换方案版本', async () => {
   plan.previous = '0.9.0';
   plan.items = plan.items.map((item) => ({ ...item, action: 'KEEP', previousVersion: 1 }));
-  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
   await choosePackage();
   await click(buttons('升级')[0]!);
   expect(document.body.textContent).toContain('沿用现有资源并升级方案版本');
@@ -974,7 +1083,9 @@ it('未收到安装响应后重试保留整个请求，成功后不允许重复�
     .mockResolvedValueOnce(run);
   vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   vi.spyOn(client, 'refetchQueries').mockResolvedValue();
-  const dialog = (open: boolean) => <InstallDialog open={open} canInstall onClose={vi.fn()} />;
+  const dialog = (open: boolean) => (
+    <InstallDialog appNumber={app.appNumber} open={open} canInstall onClose={vi.fn()} />
+  );
   await render(dialog(true));
   await choosePackage();
   expect(install).not.toHaveBeenCalled();
@@ -1049,6 +1160,62 @@ function review(overrides: Partial<Review> = {}): Review {
   };
 }
 
+it('适用方案按单据统计待配置项，完整的新增行或同单据的切换才算已配置', async () => {
+  const draft = review();
+  const flow = draft.flows[0]!;
+  draft.flows.push(
+    { ...flow, code: 'travelBackup' },
+    { ...flow, code: 'expenseReview', business: expense.key },
+  );
+  const blank: Route = {
+    flow: flow.code,
+    name: '',
+    scope: 'ORG',
+    includeChildren: false,
+    priority: 100,
+  };
+  const all: Route = { ...blank, name: '全部组织', scope: 'ALL', priority: 0 };
+  const local: Route = {
+    ...blank,
+    name: '总部审批',
+    flow: 'existingExpense',
+    orgId: '22',
+    includeChildren: true,
+    bindingId: '33',
+    bindingVersion: 2,
+  };
+  const switched = { ...local, flow: 'expenseReview' };
+  draft.bindings = [{ route: local, enabled: true, publishedVersion: 1, business: expense.key }];
+  async function check(routes: Route[], label: string) {
+    await render(
+      <ReviewTabs
+        value={{ ...draft.settings, routes }}
+        review={draft}
+        disabled={false}
+        stale="flow"
+        tab="references"
+        setTab={vi.fn()}
+        onEdit={vi.fn()}
+        catalog={{ apps: [], plugins: [] }}
+        issues={[]}
+      />,
+    );
+    expect(host.textContent).toContain('适用方案（' + label + '）');
+  }
+  await check([blank], '待配置 2');
+  await check([{ ...blank, name: '未选组织' }], '待配置 2');
+  await check([{ ...all, name: '   ' }, switched], '待配置 1');
+  await check([{ ...all, priority: null }, switched], '待配置 1');
+  await check([{ ...all, includeChildren: true }, switched], '待配置 1');
+  await check([{ ...all, orgId: '22' }, switched], '待配置 1');
+  await check([{ ...all, bindingVersion: 0 }, switched], '待配置 1');
+  await check([all, { ...switched, bindingVersion: 1 }], '待配置 1');
+  await check([{ ...switched, flow: flow.code }], '待配置 2');
+  await check([all, switched, switched], '待配置 1');
+  await check([all, switched, { ...blank, flow: 'travelBackup' }], '待配置 1');
+  await check([all, switched], '2');
+});
+
 it('只读预检进入映射，建议不自动提交，试算不能代替保存，重新编辑只发送候选版本', async () => {
   const reference = {
     kind: 'USER' as const,
@@ -1074,6 +1241,7 @@ it('只读预检进入映射，建议不自动提交，试算不能代替保存�
     reviewId: '',
     issues: ['请映射人员'],
   });
+  empty.flows[0]!.restricted = true;
   const mapped = {
     ...empty.settings,
     mappings: [{ kind: 'USER' as const, number: 'A-01', targetId: reference.suggestedId }],
@@ -1089,8 +1257,12 @@ it('只读预检进入映射，建议不自动提交，试算不能代替保存�
   const save = vi.spyOn(appSolutionApi, 'saveCandidate').mockResolvedValue(ready);
   const approve = vi.spyOn(appSolutionApi, 'approveCandidate');
   const source = { content: 'ZIP', digest: release.digest };
-  await render(<CandidateDialog source={source} onClose={vi.fn()} />);
+  await render(<CandidateDialog appNumber={app.appNumber} source={source} onClose={vi.fn()} />);
   await waitFor(() => expect(buttons('采用')).toHaveLength(1));
+  expect(document.body.textContent).toContain('环境映射（待处理 1）');
+  expect(document.body.textContent).toContain('适用方案（待配置 1）');
+  expect(document.body.textContent).toContain('流程与授权（待确认 1）');
+  expect(document.body.textContent).toContain('从“审核候选”继续处理');
   expect(preview.mock.calls[0]?.[0]).toEqual({
     content: 'ZIP',
     settings: { mappings: [], routes: [], samples: [], authorizations: [] },
@@ -1098,6 +1270,8 @@ it('只读预检进入映射，建议不自动提交，试算不能代替保存�
   expect(document.body.textContent).toContain('出差审批 · 抄送');
   expect(save).not.toHaveBeenCalled();
   await click(buttons('采用')[0]!);
+  expect(document.body.textContent).toContain('环境映射（1）');
+  expect(document.body.textContent).toContain('流程与授权（待核对）');
   await click(buttons('核对并试算')[0]!);
   await waitFor(() => expect(document.body.textContent).toContain('试算命中总部出差方案'));
   expect(document.body.textContent).toContain('预计金额 100、预计费用（2 行）金额 80 / 金额 20');
@@ -1129,7 +1303,9 @@ it('新建应用随审批切换上线时，核准前明确告知并提交意图'
   pending.plan.directory = { create: true, activate: true, evidence: 'review', changes: [] };
   vi.spyOn(appSolutionApi, 'candidateDetail').mockResolvedValue(pending);
   const approve = vi.spyOn(appSolutionApi, 'approveCandidate').mockResolvedValue(approvedReview());
-  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await render(
+    <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+  );
   await waitFor(() => expect(buttons('核准')[0]?.disabled).toBe(false));
   await click(buttons('核准')[0]!);
   expect(document.body.textContent).toContain('核准创建应用并随审批切换上线？');
@@ -1155,7 +1331,9 @@ it('重新打开已失效候选必须先保存，核准时只使用最新摘要�
     .mockResolvedValue(
       review({ candidate: { ...candidate, status: 'APPROVED', version: 4 }, approved: true }),
     );
-  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await render(
+    <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+  );
   await waitFor(() => expect(document.body.textContent).toContain('核准已失效'));
   expect(buttons('安装并切换')).toHaveLength(0);
   expect(buttons('核准')[0]?.disabled).toBe(true);
@@ -1177,7 +1355,7 @@ it('从包保存候选后，重新核对已保存版本须使用候选详情权�
   vi.spyOn(appSolutionApi, 'previewCandidate').mockResolvedValue(review({ candidate: null }));
   vi.spyOn(appSolutionApi, 'saveCandidate').mockResolvedValue(review());
   const source = { content: 'ZIP', digest: release.digest };
-  await render(<CandidateDialog source={source} onClose={vi.fn()} />);
+  await render(<CandidateDialog appNumber={app.appNumber} source={source} onClose={vi.fn()} />);
   await waitFor(() => expect(buttons('保存候选')[0]?.disabled).toBe(false));
   expect(buttons('核对并试算')).toHaveLength(1);
   await click(buttons('保存候选')[0]!);
@@ -1240,7 +1418,9 @@ it('调整已核准候选时先确认撤销旧核准，撤去保存权限后不�
   });
   vi.spyOn(appSolutionApi, 'candidateDetail').mockResolvedValue(old);
   const save = vi.spyOn(appSolutionApi, 'saveCandidate').mockResolvedValue(review());
-  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await render(
+    <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+  );
   await waitFor(() => expect(buttons('采用')).toHaveLength(1));
   await click(buttons('采用')[0]!);
   expect(buttons('安装并切换')).toHaveLength(0);
@@ -1299,13 +1479,17 @@ function approvedReview() {
   });
 }
 
-async function openCandidateList(row: Candidate) {
+async function openCandidateList(...rows: Candidate[]) {
   vi.spyOn(domainViews, 'getDomainView').mockReturnValue(
     lazy(async () => ({ default: () => null })),
   );
   const page = { pageNum: 1, pageSize: 20, total: 1 };
   vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue({ ...page, records: [solution] });
-  vi.spyOn(appSolutionApi, 'candidatePage').mockResolvedValue({ ...page, records: [row] });
+  vi.spyOn(appSolutionApi, 'candidatePage').mockResolvedValue({
+    ...page,
+    total: rows.length,
+    records: rows,
+  });
   await render(<AppSolutionListPage {...app} />);
   await waitFor(() => expect(host.textContent).toContain('审核候选'));
   await click(
@@ -1378,6 +1562,56 @@ it('已核准候选只按审核摘要、修订和请求号切换，关闭重开�
   });
 });
 
+it('关闭安装结果后，延迟完成的应用导航不能丢弃另一候选的映射修改', async () => {
+  const next = { ...candidate, id: '123', number: 'repair', name: '设备维修' };
+  const draft = review({
+    candidate: next,
+    plan: { ...plan, number: next.number, name: next.name, readOnly: true, planId: '' },
+    references: [
+      {
+        kind: 'USER',
+        number: 'A-02',
+        locations: ['报修审批 · 审核'],
+        suggestedId: '234',
+        suggestedName: '维修主管',
+      },
+    ],
+  });
+  vi.spyOn(appSolutionApi, 'candidateDetail')
+    .mockResolvedValueOnce(approvedReview())
+    .mockResolvedValue(draft);
+  vi.spyOn(appSolutionApi, 'installCandidate').mockResolvedValue(run);
+  vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+  vi.spyOn(client, 'refetchQueries').mockResolvedValue();
+  client.setQueryData(appQueryKeys.domainApps(), [
+    { appList: [{ domainNumber: 'demo', number: 'office' }] },
+  ]);
+  let complete!: (result: navigation.OpenAppResult) => void;
+  const pending = new Promise<navigation.OpenAppResult>((resolve) => {
+    complete = resolve;
+  });
+  const enter = vi.spyOn(navigation, 'openApp').mockReturnValue(pending);
+  showWorkspaceMenu();
+  await openCandidateList(approvedCandidate, next);
+  await waitFor(() => expect(buttons('安装并切换')[0]?.disabled).toBe(false));
+  await click(buttons('安装并切换')[0]!);
+  await click(buttons('安装并切换').at(-1)!);
+  await waitFor(() => expect(buttons('进入应用')).toHaveLength(1));
+  expect(buttons('投用检查')[0]?.disabled).toBe(false);
+  await click(buttons('进入应用')[0]!);
+  expect(enter).toHaveBeenCalledWith('office');
+  await waitFor(() => expect(buttons('投用检查')[0]?.disabled).toBe(true));
+  await click(buttons('关闭').at(-1)!);
+  await click(buttons('repair')[0]!);
+  await waitFor(() => expect(buttons('采用')).toHaveLength(1));
+  await click(buttons('采用')[0]!);
+  expect(buttons('保存候选')[0]?.disabled).toBe(false);
+  await act(async () => complete({ status: 'opened' }));
+  expect(buttons('保存候选')[0]?.disabled).toBe(false);
+  await click(buttons('关闭').at(-1)!);
+  await waitFor(() => expect(buttons('放弃修改')).toHaveLength(1));
+});
+
 it('已安装候选按请求号读取实际执行记录，不依赖候选详情或安装权限', async () => {
   const permissions = appSolutionAccess.permissions;
   client.setQueryData(
@@ -1410,7 +1644,9 @@ it('候选安装已回滚须重新查询候选，核对后重试生成新的请�
   const install = vi
     .spyOn(appSolutionApi, 'installCandidate')
     .mockResolvedValue({ ...run, status: 'FAILED', message: '审批方案冲突，已回滚' });
-  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await render(
+    <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+  );
   await waitFor(() => expect(buttons('升级并切换')[0]?.disabled).toBe(false));
   await click(buttons('升级并切换')[0]!);
   await click(buttons('升级并切换').at(-1)!);
@@ -1431,7 +1667,9 @@ it.each(['install', 'installCandidate'] as const)(
   async (lost) => {
     vi.spyOn(appSolutionApi, 'candidateDetail').mockResolvedValue(approvedReview());
     const install = vi.spyOn(appSolutionApi, 'installCandidate');
-    await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+    await render(
+      <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+    );
     await waitFor(() => expect(buttons('安装并切换')[0]?.disabled).toBe(false));
     await click(buttons('安装并切换')[0]!);
     const permissions = appSolutionAccess.permissions;
@@ -1460,7 +1698,9 @@ it('前端插件契约缺失时已核准候选也无法安装', async () => {
     },
   ];
   vi.spyOn(appSolutionApi, 'candidateDetail').mockResolvedValue(approved);
-  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await render(
+    <CandidateDialog appNumber={app.appNumber} source={{ id: candidate.id }} onClose={vi.fn()} />,
+  );
   await waitFor(() => expect(buttons('安装并切换')[0]?.disabled).toBe(true));
   expect(document.body.textContent).toContain('预检仍有问题');
 });
@@ -1469,9 +1709,18 @@ it('已安装的同版流程包不再创建审核候选', async () => {
   const approved = approvedReview();
   approved.plan.previous = approved.plan.release;
   vi.mocked(appSolutionApi.plan).mockResolvedValue(approved.plan);
-  await render(<InstallDialog open canInstall onReview={vi.fn()} onClose={vi.fn()} />);
+  await render(
+    <InstallDialog
+      appNumber={app.appNumber}
+      open
+      canInstall
+      onReview={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
   await choosePackage();
   expect(document.body.textContent).toContain('相同版本已安装');
+  expect(document.body.textContent).toContain('同版不切换审批');
   expect(buttons('环境映射与审核')).toHaveLength(0);
   expect(buttons('安装')).toHaveLength(0);
 });

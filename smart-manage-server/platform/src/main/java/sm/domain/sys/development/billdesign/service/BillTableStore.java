@@ -42,6 +42,7 @@ import sm.system.exception.BizException;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 
+import static sm.domain.sys.development.billdesign.service.BillTableFields.columns;
 import static sm.domain.sys.development.billdesign.service.BillTableFields.table;
 
 /** 单据聚合存取。发布和命令沿用上层事务，运行时仅使用上层按版本取得的已发布定义。 */
@@ -509,10 +510,6 @@ final class BillTableStore {
 
     private static String assignments(Section entity) {
         return entity.fields().stream().filter(field -> !BillTableFields.relation(field)).map(field -> BillTableFields.column(field) + " = ?, ").collect(Collectors.joining());
-    }
-
-    static String columns(String name, List<Field> fields) {
-        return fields.stream().map(field -> ", " + BillTableFields.expression(name, field) + " AS " + BillTableFields.column(field)).collect(Collectors.joining());
     }
 
     private static BillRecordVO record(ResultSet result, List<Field> fields, Map<String, List<BillRecordVO.Row>> entries) throws SQLException {

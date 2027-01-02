@@ -3,9 +3,46 @@ import { DomainView } from '@/domain/common/registry/DomainView';
 import type { DesignCatalog } from '../../billDesign/types';
 import { PlanDetails } from '../PlanDetails';
 import { ReferenceTable } from './ReferenceTable';
+import { mappingState } from './mappings';
 import { ReviewContext, reviewView } from './reviewContext';
 import { trialValues } from './trialValues';
-import type { Review, Settings } from './types';
+import type { Review, Route, Settings } from './types';
+
+/** 每张必审单据至少配置一条方案，额外新增的空行也须补齐。组织有效性、条件与冲突由服务端核对。 */
+function pendingRouteCount({ flows, bindings }: Review, routes: Route[]) {
+  const businesses = new Map(flows.map((flow) => [flow.code, flow.business]));
+  const missing = new Set(businesses.values());
+  const incomplete = new Set<string>();
+  const available = new Map(bindings.map((binding) => [binding.route.bindingId, binding]));
+  for (const route of routes) {
+    const business = businesses.get(route.flow);
+    if (!business) continue;
+    missing.delete(business);
+    const { orgId = null, bindingId = null, bindingVersion = null } = route;
+    const scoped =
+      (route.scope === 'ORG' && !!orgId) ||
+      (route.scope === 'ALL' && orgId === null && !route.includeChildren);
+    if (
+      !route.name?.trim() ||
+      route.name.length > 120 ||
+      !Number.isInteger(route.priority) ||
+      !scoped
+    ) {
+      incomplete.add(business);
+      continue;
+    }
+    if (bindingId === null) {
+      if (bindingVersion !== null) incomplete.add(business);
+      continue;
+    }
+    // 同一现场方案只可切换一次，可以改用同单据的其他流程。
+    const previous = available.get(bindingId);
+    if (previous?.business !== business || previous.route.bindingVersion !== bindingVersion)
+      incomplete.add(business);
+    else available.delete(bindingId);
+  }
+  return missing.size + incomplete.size;
+}
 
 export function ReviewTabs({
   value,
@@ -31,6 +68,15 @@ export function ReviewTabs({
   issues: string[];
 }) {
   const settings = value ?? review.settings;
+  const mappings = mappingState(review, settings);
+  const pendingRoutes = pendingRouteCount(review, settings.routes);
+  const missingAuthorizations = review.flows.filter(
+    (flow) => flow.restricted && !settings.authorizations.includes(flow.code),
+  );
+  const flowLabel = missingAuthorizations.length
+    ? '流程与授权（待确认 ' + missingAuthorizations.length + '）'
+    : '流程与授权';
+  const resultLabel = issues.length ? '影响与审核（' + issues.length + ' 项待处理）' : '影响与审核';
   function change(patch: Partial<Settings>) {
     if (disabled) return;
     // 参与人或适用范围变化后须先刷新快照再授权，试算样例和授权勾选本身不改变流程图。
@@ -52,16 +98,20 @@ export function ReviewTabs({
         items={[
           {
             key: 'references',
-            label: '环境映射（' + review.references.length + '）',
+            label: mappings.pending.length
+              ? '环境映射（待处理 ' + mappings.pending.length + '）'
+              : '环境映射（' + review.references.length + '）',
             children: review.references.length ? (
-              <ReferenceTable />
+              <ReferenceTable {...mappings} />
             ) : (
               <Empty description="流程未指定固定人员或角色" />
             ),
           },
           {
             key: 'routes',
-            label: '适用方案（' + settings.routes.length + '）',
+            label: pendingRoutes
+              ? '适用方案（待配置 ' + pendingRoutes + '）'
+              : '适用方案（' + settings.routes.length + '）',
             children: (
               <DomainView viewKey={reviewView} resourceId="routes" active={tab === 'routes'} />
             ),
@@ -75,18 +125,14 @@ export function ReviewTabs({
           },
           {
             key: 'flows',
-            label: '流程与授权',
+            label: stale === 'flow' ? '流程与授权（待核对）' : flowLabel,
             children: (
               <DomainView viewKey={reviewView} resourceId="flows" active={tab === 'flows'} />
             ),
           },
           {
             key: 'result',
-            label: stale
-              ? '影响与审核（待核对）'
-              : issues.length
-                ? '影响与审核（' + issues.length + ' 项待处理）'
-                : '影响与审核',
+            label: stale ? '影响与审核（待核对）' : resultLabel,
             children: stale ? (
               <Alert
                 type="info"
@@ -169,12 +215,7 @@ export function ReviewTabs({
             key: 'resources',
             label: '方案内容',
             children: (
-              <PlanDetails
-                reviewMode="candidate"
-                plan={review.plan}
-                issues={issues}
-                catalog={catalog}
-              />
+              <PlanDetails mode="candidate" plan={review.plan} issues={issues} catalog={catalog} />
             ),
           },
         ]}

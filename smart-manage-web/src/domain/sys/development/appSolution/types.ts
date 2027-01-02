@@ -41,7 +41,13 @@ export type Directory = {
     enabled: boolean;
   }[];
 };
-export type Detail = Solution & Members & { releases: Release[]; directory?: Directory };
+export type Detail = Solution &
+  Members & {
+    releases: Release[];
+    directory?: Directory;
+    /** 上次方案的来源发布版，按资源类型和业务键区分同码成员。 */
+    previousVersions: Record<string, number>;
+  };
 export type Save = Pick<Solution, 'name' | 'application' | 'number'> &
   Members & { id?: string; version?: number; workspaceGroupId?: string };
 export type Publish = Pick<Solution, 'id' | 'version'> &

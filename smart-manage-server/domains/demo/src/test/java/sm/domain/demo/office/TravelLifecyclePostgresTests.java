@@ -90,7 +90,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
             var categoryModel = (ObjectNode) category.required("definition");
             categoryModel.putObject("numbering").put("source", "MANAGED").put("scopeType", "GLOBAL").put("resetPeriod", "NEVER")
                     .put("startValue", 1).putArray("segments").addObject().put("sort", 1).put("segmentType", "SEQUENCE").put("length", 4);
-            publishDesign(category.toString(), false);
+            publishDesign(category.put("schemaVersion", 5).toString(), false);
             publishDesign(sample("travel_project.bill.json"), false);
             var source = (ObjectNode) json.readTree(sample("travel.bill.json"));
             var model = (ObjectNode) source.required("definition");
@@ -118,7 +118,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
             prefix.put("value", "TR");
             var designs = context.getBean(BillDesignService.class);
             var existing = designs.detail(new BillDesignForm(TRAVEL, null, null));
-            publishTravelBatch(new BillDesignForm(TRAVEL, existing.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            publishTravelBatch(new BillDesignForm(TRAVEL, existing.version(), json.treeToValue(model, BillDefinitionForm.class), null, null, null, null, existing.schemaVersion()));
             versions.put("BILL:" + TRAVEL, 2);
             versions.put("RULE:labExpense", 2);
             var latest = service.detail(new SolutionIdForm(saved.id()));

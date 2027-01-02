@@ -104,17 +104,17 @@ class DefaultBillStatistics implements BillStatistics {
         var access = reader.request(spec.objectKey(), spec.version(), "listPage");
         var model = access.model();
         var resolved = BillStatisticChecks.resolve(model, spec);
-        String metric = "NULL::numeric";
+        String metric = "NULL::numeric AS metric";
         if (resolved.metric() != null) {
             access.fields().requireRead(resolved.metric().id());
-            metric = "head." + BillTableFields.column(resolved.metric());
+            metric = BillTableFields.projection(resolved.metric(), BillTableFields.expression("head", resolved.metric()), "metric");
         }
         boolean monthly = "MONTH".equals(spec.grouping());
         String grouping = monthly ? "to_char(head.biz_date, 'YYYY-MM')" : "head.bill_status";
         var head = model.entities().getFirst();
         // 展开分录的列表可能为一个单头返回多个 ID。半连接只保留满足固定条件的单头，金额相同的不同单据仍分别计入。
         String ids = objects.listQuery(model).visibleOwnerIds(head, access.orgId(), access.userId(), params);
-        String sql = "SELECT head.id,head.number,head.biz_date,head.bill_status," + metric + " AS metric," + grouping + " AS group_key"
+        String sql = "SELECT head.id,head.number,head.biz_date,head.bill_status," + metric + "," + grouping + " AS group_key"
                 + " FROM " + BillTableFields.table(model, head) + " head WHERE head.id IN (" + ids + ")";
         if (!spec.statuses().isEmpty()) {
             sql += " AND head.bill_status IN (" + String.join(",", Collections.nCopies(spec.statuses().size(), "?")) + ")";

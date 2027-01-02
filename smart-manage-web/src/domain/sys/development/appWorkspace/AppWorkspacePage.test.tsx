@@ -156,7 +156,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(active = true) {
+async function render(active = true, context?: Record<string, string>) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -169,6 +169,7 @@ async function render(active = true) {
               <PageTabTitleContext.Provider value={{ pageType: 'LIST', setTabTitle: tabTitle }}>
                 <AppWorkspacePage
                   active={active}
+                  context={context}
                   appNumber="development"
                   title="应用开发"
                   componentKey="sys/development/app-workspace"
@@ -428,6 +429,50 @@ it('投用检查从已发布报表选择钻取对象，切换首页后保留筛�
     expect.objectContaining({ scenario: 'HOME', objectKey: published.key }),
     expect.anything(),
   );
+});
+
+it('方案结果定位同名应用时按领域与编码消费一次，普通激活不打断当前浏览', async () => {
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
+    forecast: true,
+    reports: [],
+    objects: [],
+    items: [],
+  });
+  const context = { intent: 'readiness', application: related.application, revision: 'first' };
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(button('安装方案')!);
+  expect(navigate).toHaveBeenLastCalledWith({
+    intent: 'install',
+    fromApplication: travel.application,
+  });
+  await render(true, context);
+  await waitFor(() =>
+    expect(readiness).toHaveBeenLastCalledWith(
+      { application: related.application, scenario: 'CONFIG' },
+      expect.anything(),
+    ),
+  );
+  await click(segment('资源')!);
+  const count = readiness.mock.calls.length;
+  await render(false, context);
+  await render(true, context);
+  await waitFor(() => expect(segment('业务对象')).toBeDefined());
+  expect(readiness).toHaveBeenCalledTimes(count);
+  await render(true, { ...context, application: travel.application, revision: 'second' });
+  await waitFor(() =>
+    expect(readiness).toHaveBeenLastCalledWith(
+      { application: travel.application, scenario: 'CONFIG' },
+      expect.anything(),
+    ),
+  );
+});
+
+it('投用目标不存在时不以当前应用代替检查', async () => {
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness');
+  await render(true, { intent: 'readiness', application: 'demo.missing', revision: 'missing' });
+  await waitFor(() => expect(document.body.textContent).toContain('目标应用或投用检查已不可用'));
+  expect(readiness).not.toHaveBeenCalled();
 });
 
 it('投用检查使用当前应用、名称与编码分列，按检查项定位单据并支持复查', async () => {
@@ -806,6 +851,9 @@ it('从可添加页面启用默认入口时沿用已登记菜单，目录后台�
   expect(host.textContent).toContain(original.component);
   await click(button('启用')!);
   expect(host.textContent).toContain('未保存');
+  await render(true, { intent: 'readiness', revision: 'draft', application: related.application });
+  await waitFor(() => expect(document.body.textContent).toContain('请先完成当前编辑'));
+  expect(button('保存草稿')?.disabled).toBe(false);
   const first = (await appWorkspaceApi.catalog(new AbortController().signal))[0]!;
   vi.mocked(appWorkspaceApi.catalog).mockResolvedValue([first]);
   await act(async () => {

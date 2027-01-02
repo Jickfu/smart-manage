@@ -190,5 +190,6 @@
 - [业务对象元数据与单据设计器的设计背景](./proposals/business-object-model.md)
 - [单据转换规则设计器与试算的设计背景](./proposals/bill-conversion.md)
 - [4M 基础资料引用、跨实体联动与列表查询提案](./proposals/reference-and-linkage.md)
+- [4N 完整应用样板与跨环境交付验证提案](./proposals/application-delivery-validation.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

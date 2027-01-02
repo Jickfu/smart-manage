@@ -5,7 +5,9 @@ import { fieldTypes } from '../billRuntime/fieldTypes';
 import { masterScopes, structures } from '../billRuntime/masterLabels';
 import type { BillDefinition, BillField } from '../billRuntime/types';
 import { ResourceChanges } from '../delivery/ResourceChanges';
+import { stepNames } from '../delivery/evolution';
 import { DirectoryChanges } from './DirectoryDetails';
+import { InstallationActions } from './InstallationActions';
 import type { Installed, Plan, Run, Step } from './types';
 
 const statuses = {
@@ -61,6 +63,45 @@ function MemberChanges({ items, executed = false }: { items: Step[]; executed?: 
   );
 }
 
+function countLabels(labels: string[]) {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return Array.from(counts, ([label, count]) => count + ' 项' + label).join('、');
+}
+
+function directorySummary({ directory, issues }: Plan) {
+  if (!directory) return issues.length ? '未生成目录计划' : '不随包交付';
+  if (!directory.create) return '核对 ' + directory.changes.length + ' 项';
+  return directory.activate ? '新建并上线' : '新建，暂不上线';
+}
+
+function impactSummary(plan: Plan) {
+  const resources = countLabels(plan.items.map((item) => actions[item.action].label));
+  // 按变更步骤计数，避免多次回填同一条数据时重复统计业务记录。
+  const database = countLabels(
+    plan.items.flatMap((item) => (item.evolution?.steps ?? []).map((step) => stepNames[step.kind])),
+  );
+  const flows = plan.items.filter((item) => item.kind === 'FLOW');
+  const approval = [];
+  if (flows.length) {
+    const action = plan.previous === plan.release ? '同版不切换审批' : '核准后在安装时切换审批';
+    approval.push(flows.length + ' 个流程', action);
+  }
+  if (plan.impacts.length) approval.push(plan.impacts.length + ' 项影响说明');
+  return [
+    { key: 'changes', label: '资源计划', span: 2, children: resources || '未生成计划' },
+    {
+      key: 'directory',
+      label: '应用目录',
+      children: directorySummary(plan),
+    },
+    ...(database ? [{ key: 'database', label: '结构与数据', span: 3, children: database }] : []),
+    ...(approval.length
+      ? [{ key: 'flows', label: '审批影响', span: 3, children: approval.join('，') }]
+      : []),
+  ];
+}
+
 function PackageDescription({ data }: { data: Plan | Installed | Run }) {
   const previous = 'planId' in data ? (data.previous ?? '未安装') + ' → ' : '';
   return (
@@ -80,6 +121,7 @@ function PackageDescription({ data }: { data: Plan | Installed | Run }) {
         },
         ...('planId' in data
           ? [
+              ...impactSummary(data),
               {
                 key: 'lineage',
                 label: '来源标识',
@@ -109,16 +151,34 @@ function PackageDescription({ data }: { data: Plan | Installed | Run }) {
   );
 }
 
-export function ResultDetails({ data }: { data: Run | Installed }) {
+export function ResultDetails({
+  data,
+  appNumber,
+}: {
+  data: Run | Installed;
+  /** 列表展开行内提供操作。弹框统一在底部提供操作。 */
+  appNumber?: string;
+}) {
+  const run = 'status' in data ? data : undefined;
   return (
     <Flex vertical gap="small">
-      {'status' in data && (
-        <Alert
-          type={statuses[data.status].alert}
-          showIcon
-          title={data.message || statuses[data.status].label}
-        />
-      )}
+      <Alert
+        type={run ? statuses[run.status].alert : 'info'}
+        showIcon
+        title={run ? run.message || statuses[run.status].label : '当前安装版本'}
+        description={
+          run?.status === 'FAILED'
+            ? '请先核对失败原因，处理后重新预检。'
+            : '请在目标环境核对应用状态、岗位授权和基础资料。'
+        }
+        action={
+          appNumber && (
+            <Flex gap="small">
+              <InstallationActions appNumber={appNumber} data={data} />
+            </Flex>
+          )
+        }
+      />
       <PackageDescription data={data} />
       {data.items.length > 0 && <MemberChanges items={data.items} executed />}
     </Flex>
@@ -205,17 +265,13 @@ function FlowDetails({ flows, impacts }: { flows: Step[]; impacts: string[] }) {
           rowKey="key"
           dataSource={flows}
           columns={[
+            { title: '流程名称', dataIndex: 'name', width: 154, ellipsis: true },
+            { title: '流程编码', dataIndex: 'key', width: 168, ellipsis: true },
             {
-              title: '流程及来源版本',
-              width: 255,
-              render: (_value, item) => (
-                <>
-                  <div>
-                    {item.name} · V{item.sourceVersion}
-                  </div>
-                  <Typography.Text type="secondary">{item.key}</Typography.Text>
-                </>
-              ),
+              title: '来源版本',
+              dataIndex: 'sourceVersion',
+              width: 90,
+              render: (version) => 'V' + version,
             },
             {
               title: '依赖与引用位置',
@@ -229,17 +285,72 @@ function FlowDetails({ flows, impacts }: { flows: Step[]; impacts: string[] }) {
   );
 }
 
+type PlanReview = {
+  plan: Plan;
+  mode: 'install' | 'preview' | 'review' | 'candidate';
+  issues: string[];
+};
+
+function PlanNotice({ plan, mode, issues }: PlanReview) {
+  if (issues.length) {
+    const hint =
+      mode === 'candidate'
+        ? '请在对应页签调整设置，再核对并试算。'
+        : '请核对下方资源变更和依赖，处理目标环境冲突后重新预检。来源定义有误时请重新选包。';
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={'预检发现 ' + issues.length + ' 项问题，暂时无法安装'}
+        description={
+          <>
+            {issues.map((value, index) => (
+              <div key={index}>{value}</div>
+            ))}
+            <Typography.Text type="secondary">
+              {hint}
+              {mode === 'review' && '流程依赖可在“环境映射与审核”中核对。'}
+            </Typography.Text>
+          </>
+        }
+      />
+    );
+  }
+  if (mode === 'candidate') return null;
+  const same = plan.previous === plan.release;
+  if (plan.readOnly) {
+    if (same) return <Alert type="info" showIcon title="相同版本已安装，无需重复安装" />;
+    return (
+      <Alert
+        type="info"
+        showIcon
+        title={
+          mode === 'review'
+            ? '含流程的方案包可继续映射与审核'
+            : '当前环境或权限仅允许预检，无法进行映射与审核'
+        }
+        description="预检不会发布流程、授予执行权限或切换审批方案。含流程的方案包须先完成映射与核准。"
+      />
+    );
+  }
+  const result = plan.previous ? '升级预检通过' : '首次安装预检通过';
+  const notice = same ? '相同版本已安装，确认后核对并记录结果' : result;
+  return (
+    <Alert
+      type={mode === 'preview' || same ? 'info' : 'success'}
+      showIcon
+      title={mode === 'preview' ? '当前权限仅允许预检，无法执行安装或升级' : notice}
+      description="预检未写入业务数据。角色权限须在本环境单独分配。"
+    />
+  );
+}
+
 export function PlanDetails({
   plan,
-  reviewMode,
+  mode,
   issues,
   catalog,
-}: {
-  plan: Plan;
-  reviewMode?: 'available' | 'candidate';
-  issues: string[];
-  catalog: DesignCatalog;
-}) {
+}: PlanReview & { catalog: DesignCatalog }) {
   const definitions = plan.definitions.filter(readableDefinition);
   const dependencies = definitions.map((definition) => {
     const targets = new Set<string>();
@@ -274,49 +385,10 @@ export function PlanDetails({
       plugins,
     };
   });
-  const same = plan.previous === plan.release;
-  const resultTitle = plan.previous ? '升级预检通过' : '首次安装预检通过';
-  const notice = same ? '相同版本已安装，确认后核对并记录结果' : resultTitle;
-  const noticeType = same ? 'info' : 'success';
   const flows = plan.items.filter((item) => item.kind === 'FLOW');
   return (
     <Flex vertical gap="small">
-      {plan.readOnly && reviewMode !== 'candidate' && (!same || !issues.length) && (
-        <Alert
-          type="info"
-          showIcon
-          title={
-            same
-              ? '相同版本已安装，无需重复安装'
-              : reviewMode === 'available'
-                ? '含流程的方案包可继续映射与审核'
-                : '当前环境或权限仅允许预检，无法进行映射与审核'
-          }
-          description={
-            same
-              ? undefined
-              : '预检不会发布流程、授予执行权限或切换审批方案。含流程的方案包须先完成映射与核准。'
-          }
-        />
-      )}
-      {issues.length > 0 && (
-        <Alert
-          type="error"
-          showIcon
-          title={plan.readOnly ? '预检发现问题' : '存在冲突，暂时无法安装'}
-          description={issues.map((value, index) => (
-            <div key={index}>{value}</div>
-          ))}
-        />
-      )}
-      {!plan.readOnly && !issues.length && (
-        <Alert
-          type={noticeType}
-          showIcon
-          title={notice}
-          description="预检未写入业务数据。角色权限须在本环境单独分配，审批流程需另行审核启用。"
-        />
-      )}
+      <PlanNotice plan={plan} mode={mode} issues={issues} />
       <PackageDescription data={plan} />
       <Tabs
         items={[
@@ -357,7 +429,8 @@ export function PlanDetails({
                 pagination={false}
                 dataSource={dependencies}
                 columns={[
-                  { title: '对象名称', dataIndex: 'name', width: 160 },
+                  { title: '对象名称', dataIndex: 'name', width: 132, ellipsis: true },
+                  { title: '对象编码', dataIndex: 'key', width: 168, ellipsis: true },
                   { title: '类型与范围', dataIndex: 'kind', width: 176 },
                   ...(definitions.some((definition) => definition.masterData)
                     ? [{ title: '资料选择列', dataIndex: 'lookup', width: 170 }]

@@ -104,6 +104,11 @@ final class BillRowRules {
     }
 
     private static void validateValue(Field field, Object value, Object retained) {
+        if ("TEXT".equals(field.type()) && value instanceof String text && !text.contains("\0")) {
+            String issue = BillValues.textLengthIssue(field, text);
+            check(issue == null, issue);
+            return;
+        }
         check(value == null || BillValues.valid(field, value, retained), field.name() + "的值、类型或选择数量不符合定义");
     }
 

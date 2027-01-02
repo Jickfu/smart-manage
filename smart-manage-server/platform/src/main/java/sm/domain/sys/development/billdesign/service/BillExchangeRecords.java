@@ -21,8 +21,8 @@ import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.service.BillRuntimeReader.Access;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
+import static sm.domain.sys.development.billdesign.service.BillTableFields.columns;
 import static sm.domain.sys.development.billdesign.service.BillTableFields.table;
-import static sm.domain.sys.development.billdesign.service.BillTableStore.columns;
 
 /** 只取已授权的投影，按整批单头、各类分录和引用来源读取，避免按行加载详情。 */
 @Component

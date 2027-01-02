@@ -44,4 +44,4 @@
 
 - [采购申请](../../smart-manage-server/domains/demo/docs/procurement/purchase-requisition.md)展示强类型主从单据及行关联，[请假申请](../../smart-manage-server/domains/demo/docs/office/leave.md)展示代码单据与审批的接入。
 - [差旅](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)展示资料引用、出差申请下推生成报销草稿及方案升级。
-- [设备维修](../../smart-manage-server/domains/demo/docs/repair/repair.md)展示从空应用配置设备、报修、生成维修工单、费用统计及投用检查。仓库中的单据和规则文件用于构建设计，完整应用方案由来源环境发布。
+- [设备维修](../../smart-manage-server/domains/demo/docs/repair/repair.md)展示从空应用配置设备、报修、生成维修工单、费用统计及投用检查。单项设计文件用于自主搭建，同源两版完整方案用于首装、审批切换与升级。需要独立演进时先复制应用。

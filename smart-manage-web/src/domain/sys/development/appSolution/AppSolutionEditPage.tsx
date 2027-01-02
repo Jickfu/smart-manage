@@ -18,16 +18,16 @@ import {
   masterDependencies,
   memberLimit,
   memberSelection,
-  publicationVersions,
   selectedResources,
   selectionError,
   type Resource,
 } from './members';
+import { memberScope, removedPublishedMember, type MemberScope } from './memberScope';
 import { appSolutionAccess } from './permissions';
 import { appSolutionKeys } from './queryKeys';
 import { PublishModal, ReleaseHistory } from './ReleaseHistory';
 import { ResourceSelector, ResourceTable } from './ResourceSelector';
-import type { Detail, Members, Publish } from './types';
+import type { Detail, Members } from './types';
 import { useDesignCatalog } from './useDesignCatalog';
 import { useSolutionAccess } from './useSolutionAccess';
 
@@ -81,12 +81,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   const [draft, setDraft] = useState<Members>();
   const [selected, setSelected] = useState<Key[]>([]);
   const [revision, setRevision] = useState(0);
-  const [publishing, setPublishing] = useState<
-    Pick<Publish, 'version' | 'versions'> & {
-      typed: Publish['versions'];
-      directory: Detail['directory'];
-    }
-  >();
+  const [publishing, setPublishing] = useState<{ detail: Detail; scope: MemberScope }>();
   const application = detail?.application ?? workspaceApp ?? chosenApp;
   const members = draft ?? detail ?? empty;
   const directory = catalog.data;
@@ -94,9 +89,14 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     () => (directory ? applicationResources(directory, application) : []),
     [application, directory],
   );
-  const rows = selectedResources(resources, members);
+  const scope = useMemo(
+    () => memberScope(selectedResources(resources, members), resources),
+    [members, resources],
+  );
+  const { rows } = scope;
   const masters = rows.filter((item) => item.objectKind === 'MASTER_DATA').length;
   const dependencies = masterDependencies(rows, resources);
+  const selectionIssue = selectionError(rows);
   const hasFlows = !!members.flows?.length || resources.some((item) => item.kind === 'FLOW');
   const apps = new Set(directory?.bills.map((item) => billApplication(item.key)));
   if (application) apps.add(application);
@@ -111,6 +111,17 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     design.refresh();
   }
   function changeMembers(value: Members) {
+    if (detail) {
+      const removed = removedPublishedMember(
+        rows,
+        selectedResources(resources, value),
+        detail.previousVersions,
+      );
+      if (removed) {
+        feedback.warning('「' + removed.name + '」已随方案发布，不能移除');
+        return;
+      }
+    }
     snapshot.capture();
     setDraft(value);
     setRevision((current) => current + 1);
@@ -175,7 +186,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     can(permissions.publish) &&
     operationType !== OperationType.VIEW &&
     !snapshot.editing &&
-    !selectionError(rows);
+    !selectionIssue;
   if (savedWithoutDetail) return null;
   return (
     <>
@@ -227,12 +238,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             onClick: () => {
               if (!detail) return;
               // 确认前冻结用户看到的成员版本，后台刷新目录不能替换已确认内容。
-              setPublishing({
-                version: detail.version,
-                versions: publicationVersions(rows),
-                typed: publicationVersions(rows, true),
-                directory: detail.directory,
-              });
+              setPublishing({ detail, scope });
             },
           },
           { builtin: 'exit' },
@@ -288,11 +294,26 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             label: '方案成员',
             notice: {
               key: 'published',
+              type: rows.length && selectionIssue ? 'warning' : 'info',
               title:
-                '只打包已发布的定义。报表、流程和转换规则会带入所需单据与规则，引用的资料可单独交付。已发布的成员不能移除。',
-              description: hasFlows
-                ? '每个流程选择一个发布版本。目标环境完成映射与核准后，需另行确认安装并切换审批方案。'
-                : '含固定资料 ID 的默认值、过滤和规则请先改为字段取值等可跨环境使用的配置。',
+                rows.length && selectionIssue
+                  ? selectionIssue
+                  : '只打包已发布的定义。随方案发布过的成员不能移除。',
+              description:
+                [
+                  dependencies.length
+                    ? '可加入' +
+                      dependencies
+                        .slice(0, 3)
+                        .map((item) => '「' + item.name + '」')
+                        .join('、') +
+                      (dependencies.length > 3
+                        ? '等 ' + dependencies.length + ' 项依赖资料。'
+                        : '。')
+                    : '',
+                  scope.external.length ? '保留包外依赖时，目标环境须先提供对应资源。' : '',
+                  hasFlows ? '每个流程选择一个发布版本，接收方须完成映射与核准。' : '',
+                ].join('') || undefined,
             },
             extra: (enabled) => (
               <Flex align="center" gap="small">
@@ -357,17 +378,19 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
               ]),
         ]}
       />
-      {detail && mayPublish && publishing && publishing.version === detail.version && (
-        <PublishModal
-          detail={detail}
-          versions={publishing.versions}
-          typed={publishing.typed}
-          directory={publishing.directory}
-          busy={busy}
-          onClose={() => setPublishing(undefined)}
-          onPublish={(params) => publish.mutate(params)}
-        />
-      )}
+      {detail &&
+        mayPublish &&
+        publishing &&
+        publishing.detail.id === detail.id &&
+        publishing.detail.version === detail.version && (
+          <PublishModal
+            detail={publishing.detail}
+            scope={publishing.scope}
+            busy={busy}
+            onClose={() => setPublishing(undefined)}
+            onPublish={(params) => publish.mutate(params)}
+          />
+        )}
     </>
   );
 }

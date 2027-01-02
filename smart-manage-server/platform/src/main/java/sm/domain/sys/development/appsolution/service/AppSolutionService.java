@@ -65,7 +65,8 @@ public class AppSolutionService {
         check(entity != null, "方案不存在");
         Selection selection = json.readValue(entity.getMembers(), Selection.class);
         return new SolutionDetailVO(entity.getId(), entity.getVersion(), entity.getNumber(), entity.getName(), entity.getApplication(), entity.getLatest(),
-                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection), selection.reports());
+                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection), selection.reports(),
+                ledger.publishedVersions(entity.getLineage()));
     }
 
     public SolutionCatalogVO catalog() {

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 8,
   "definition": {
     "objectKey": "demo.repair.work_order",
     "name": "维修工单",
@@ -22,6 +22,7 @@
         "tableName": "t_demo_repair_work_order",
         "fields": [
           { "id": "requestNo", "key": "requestNo", "name": "报修单号", "type": "TEXT", "column": "request_no", "maxLength": 100, "required": true },
+          { "id": "reportedAt", "key": "reportedAt", "name": "报修时间", "type": "DATETIME", "column": "reported_at", "required": true },
           {
             "id": "equipment",
             "key": "equipment",
@@ -88,6 +89,7 @@
           "maxColumns": 4,
           "children": [
             { "id": "edit_requestNo", "type": "Field", "fieldId": "requestNo" },
+            { "id": "edit_reportedAt", "type": "Field", "fieldId": "reportedAt" },
             { "id": "edit_equipment", "type": "Field", "fieldId": "equipment" },
             { "id": "edit_priority", "type": "Field", "fieldId": "priority" },
             { "id": "edit_estimate", "type": "Field", "fieldId": "estimate" },
@@ -100,6 +102,7 @@
     },
     "listFields": [
       "requestNo",
+      "reportedAt",
       "equipment",
       "priority",
       "estimate",
