@@ -7,10 +7,13 @@ import { PageNotice } from '@/domain/common/component/PageNotice';
 import { BillEventContext } from './billEventContext';
 import { useBillFormHandlers } from './useBillFormHandlers';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
+import { editSectionItem } from '@/domain/common/page/edit/editPageSection';
 import '@/domain/common/page/pageLayout.css';
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { billAttachmentSections, billSections } from './billSections';
-import { commandsAt, commandLabel } from './commandButtons';
+import { BillCommandBar } from './BillCommandBar';
+import { commandLabel } from './commandButtons';
+import { commandNames, editCommands } from './commandModel';
 import BillTable from './BillTable';
 import {
   billEditorDefinition,
@@ -18,7 +21,7 @@ import {
   initialBillValues,
   isReference,
 } from './billValues';
-import { ruleReferenceExamples, sample, sampleReference } from './billSample';
+import { ruleReferenceExamples, sample } from './billSample';
 import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillDefinition, BillEntity, BillRecord } from './types';
 
@@ -26,6 +29,7 @@ type Mode = 'add' | 'edit' | 'view' | 'list' | 'lookup';
 interface Props {
   definition: BillDefinition;
   initialMode?: Mode;
+  onExit?: () => void;
 }
 
 // 列表投影使用当前表单的引用名称，预览不调用后端查询或真实单据命令。
@@ -33,6 +37,7 @@ function previewRow(
   definition: BillDefinition,
   values: Record<string, unknown>,
   source: BillRecord,
+  examples: ReturnType<typeof ruleReferenceExamples>,
 ): BillRecord {
   const command = buildBillCommand(
     definition,
@@ -47,7 +52,7 @@ function previewRow(
         if (!selected?.id) continue;
         // 多选复制只传 ID，预览列表与选择控件都按目标字段的展示设置解析示例。
         const item =
-          selected.id === 'preview' && !selected.name ? sampleReference(field) : selected;
+          examples.get(field.id)?.find((option) => option.id === selected.id) ?? selected;
         const key = field.key + (Array.isArray(value) ? '.' + item.id : '');
         labels[key] = labels[key + '.name'] = String(item.name ?? item.id);
         labels[key + '.number'] = String(item.number ?? '');
@@ -75,16 +80,21 @@ function previewRow(
   };
 }
 
-export default function BillPreview({ definition, initialMode = 'add' }: Props) {
-  const [session, setSession] = useState({ key: 0, example: initialMode !== 'add' });
+export default function BillPreview({ definition, initialMode = 'add', onExit }: Props) {
+  const [session, setSession] = useState<{ key: number; width: string; sampleMode?: Mode }>({
+    key: 0,
+    width: 'auto',
+  });
   if (!definition.entities[0]) return <Empty description="请先配置单头字段" />;
   return (
     <PreviewSession
       key={session.key}
-      initialMode={initialMode}
+      initialMode={session.sampleMode ?? initialMode}
+      initialWidth={session.width}
+      onExit={onExit}
       definition={definition}
-      example={session.example}
-      reset={(example) => setSession({ key: session.key + 1, example })}
+      example={!!session.sampleMode || initialMode !== 'add'}
+      restart={(width, sampleMode) => setSession({ key: session.key + 1, width, sampleMode })}
     />
   );
 }
@@ -92,11 +102,17 @@ export default function BillPreview({ definition, initialMode = 'add' }: Props) 
 function PreviewSession({
   definition: model,
   initialMode = 'add',
+  initialWidth,
+  onExit,
   example,
-  reset,
-}: Props & { example: boolean; reset: (example: boolean) => void }) {
+  restart,
+}: Props & {
+  initialWidth: string;
+  example: boolean;
+  restart: (width: string, sampleMode?: Mode) => void;
+}) {
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [width, setWidth] = useState('auto');
+  const [width, setWidth] = useState(initialWidth);
   const [today] = useState(() => beijingNow().format(DATE_FORMAT));
   const [exampleRecord] = useState(() => sample(model, today));
   const [record, setRecord] = useState(exampleRecord);
@@ -115,15 +131,15 @@ function PreviewSession({
     number: example || definition.numbering ? exampleRecord.number : undefined,
   }));
   const [form] = Form.useForm();
-  const examples = useMemo(() => ruleReferenceExamples(definition), [definition]);
+  const examples = useMemo(() => ruleReferenceExamples(definition, today), [definition, today]);
   const [trace, setTrace] = useState<string[]>([]);
   const id = useId();
   const feedback = useOperationFeedback();
   const editable = mode === 'add' || mode === 'edit';
   const previous = draft ?? (example ? exampleRecord : undefined);
   const formPlugins = useBillFormHandlers(definition, true, previous);
-  const buttons = commandsAt(definition, 'edit');
-  const local = buttons.find((command) => command.operation === 'validate');
+  const buttons = editCommands(definition);
+  const local = buttons.find((item) => item.operation === 'validate')?.command;
   const sections = billSections(
     definition,
     mode === 'add'
@@ -147,7 +163,7 @@ function PreviewSession({
     const freeze = next === 'edit' && !draft && model.sourceLockedFields?.length;
     if (next === 'list' || next === 'lookup' || freeze) {
       const row = {
-        ...previewRow(definition, form.getFieldsValue(true), record),
+        ...previewRow(definition, form.getFieldsValue(true), record, examples),
         billStatus: mode === 'view' ? StandardBillStatus.SUBMITTED : StandardBillStatus.SAVED,
       };
       setRecord(row);
@@ -164,6 +180,21 @@ function PreviewSession({
       );
     setMode(next);
   }
+  // 未配置校验入口时仍可从预览工具区试验规则，避免将辅助命令混入设计的操作栏。
+  const validationButton = (
+    <Button
+      key="validate"
+      htmlType="submit"
+      form={id}
+      disabled={Boolean(formPlugins.notice)}
+      onClick={(event) => {
+        if (local && !formPlugins.notify({ event: 'form.buttonClick', operation: 'validate' }))
+          event.preventDefault();
+      }}
+    >
+      {commandLabel(local) ?? commandNames.validate}
+    </Button>
+  );
   return (
     <div className="sm-bill-preview">
       <Flex justify="space-between" align="center" wrap gap={8}>
@@ -192,10 +223,11 @@ function PreviewSession({
               })),
             ]}
           />
-          <Button type="text" onClick={() => reset(false)}>
+          {/* 重置回到入口，载入示例留在当前界面。替换测试单据不改变正在核对的宽度。 */}
+          <Button type="text" onClick={() => restart(width)}>
             重置
           </Button>
-          <Button type="text" onClick={() => reset(true)}>
+          <Button type="text" onClick={() => restart(width, mode)}>
             载入示例
           </Button>
           {trace.length > 0 && (
@@ -213,33 +245,7 @@ function PreviewSession({
               <Button type="link">规则明细</Button>
             </Popover>
           )}
-          {editable &&
-            buttons
-              .filter((command) => command.operation !== 'validate')
-              .map((command) => (
-                <Button
-                  key={command.id}
-                  onClick={() => feedback.info('预览中不会执行“' + command.name + '”')}
-                >
-                  {commandLabel(command)}
-                </Button>
-              ))}
-          {editable && (
-            <Button
-              htmlType="submit"
-              form={id}
-              disabled={Boolean(formPlugins.notice)}
-              onClick={(event) => {
-                if (
-                  local &&
-                  !formPlugins.notify({ event: 'form.buttonClick', operation: 'validate' })
-                )
-                  event.preventDefault();
-              }}
-            >
-              {commandLabel(local) ?? '校验表单'}
-            </Button>
-          )}
+          {editable && !local && validationButton}
         </Flex>
       </Flex>
       <PageNotice notice={formPlugins.notice} />
@@ -250,18 +256,43 @@ function PreviewSession({
           data-mode={mode === 'lookup' ? 'list' : mode}
         >
           {(mode === 'list' || mode === 'lookup') && (
-            <BillTable
-              definition={definition}
-              lookup={mode === 'lookup'}
-              preview={record}
-              onPreviewAction={(action) => {
-                if (action === 'refresh')
-                  setRecord(previewRow(definition, form.getFieldsValue(true), record));
-                else switchMode(action === 'save' ? 'add' : 'view');
-              }}
-            />
+            <ReferenceResolutionContext.Provider value={{ examples }}>
+              <BillTable
+                definition={definition}
+                lookup={mode === 'lookup'}
+                preview={record}
+                onPreviewAction={(action) => {
+                  if (action === 'refresh')
+                    setRecord(previewRow(definition, form.getFieldsValue(true), record, examples));
+                  else switchMode(action === 'save' ? 'add' : 'view');
+                }}
+              />
+            </ReferenceResolutionContext.Provider>
           )}
           <div hidden={mode === 'list' || mode === 'lookup'}>
+            {(editable || (mode === 'view' && onExit)) && (
+              <BillCommandBar>
+                {buttons.map((item) => {
+                  if (item.operation === 'exit')
+                    return onExit ? (
+                      <Button key={item.key} type="primary" onClick={onExit}>
+                        {item.name}
+                      </Button>
+                    ) : null;
+                  if (!editable) return null;
+                  if (item.operation === 'validate') return validationButton;
+                  return (
+                    <Button
+                      key={item.key}
+                      type="primary"
+                      onClick={() => feedback.info('预览中不会执行“' + item.name + '”')}
+                    >
+                      {commandLabel(item.command) ?? item.name}
+                    </Button>
+                  );
+                })}
+              </BillCommandBar>
+            )}
             <BillEventContext.Provider value={formPlugins.notify}>
               <ReferenceResolutionContext.Provider
                 value={{ apply: formPlugins.applyReferenceDefaults, examples }}
@@ -316,13 +347,7 @@ function PreviewSession({
                   <EditSectionCollapse
                     activeKeys={active}
                     onActiveKeysChange={setActive}
-                    items={sections.map((section) => ({
-                      key: section.key,
-                      label: section.label,
-                      collapsible: section.collapsible,
-                      forceRender: section.defaultCollapsed,
-                      children: section.content(editable),
-                    }))}
+                    items={sections.map((section) => editSectionItem(section, editable))}
                   />
                 </Form>
               </ReferenceResolutionContext.Provider>

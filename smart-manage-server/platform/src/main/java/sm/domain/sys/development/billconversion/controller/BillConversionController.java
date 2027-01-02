@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.development.billconversion.constant.BillConversionPermission;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionFileForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -17,12 +18,14 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.vo.ConversionFileVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPageVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionVO;
 import sm.domain.sys.development.billconversion.model.vo.SimulationVO;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
+import sm.domain.sys.development.billdesign.constant.BillObjectPermission;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.system.response.Result;
@@ -60,6 +63,12 @@ public class BillConversionController {
     @SaCheckPermission(BillConversionPermission.VALIDATE)
     public Result<List<ConversionIssueVO>> validate(@RequestBody ConversionValidateForm request) {
         return Result.success(service.validate(request));
+    }
+
+    @PostMapping("/sys/development/bill-conversion/validateFile")
+    @SaCheckPermission({BillConversionPermission.VALIDATE, BillConversionPermission.SAVE, BillObjectPermission.DETAIL})
+    public Result<ConversionFileVO> validateFile(@RequestBody ConversionFileForm request) {
+        return Result.success(service.validateFile(request));
     }
 
     @PostMapping("/sys/development/bill-conversion/simulate")

@@ -55,6 +55,7 @@ class ApplicationReleaseTxService {
     }
 
     public ApplicationReleaseVO inspect(ApplicationReleaseForm.Check form) {
+        ledger.limitLockWait();
         var view = store.get(form.id(), true).view();
         current(view.version() == form.version() && view.status() != Status.SUCCESS);
         try {

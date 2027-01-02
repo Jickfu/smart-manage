@@ -397,6 +397,30 @@ it('比较历史目标可查看发布来源和现场差异，不显示当前草�
   for (const description of ['varchar(150)', 'varchar(120)', 'varchar(100)'])
     expect(host.textContent).toContain(description);
 });
+it('流程比较刷新后只允许从最新正式版发起协同发布', async () => {
+  scope.publish = vi.fn();
+  scope.selected = { ...travel, kind: 'FLOW', number: 'travelApproval' };
+  scope.access.kinds = ['FLOW'];
+  const current = {
+    versions: ['DRAFT', '1'],
+    baseline: '1',
+    candidate: '1',
+    changes: [],
+    relations: [],
+    plugins,
+  };
+  const compare = vi.spyOn(appWorkspaceApi, 'compare').mockResolvedValue(current);
+  await render('versions');
+  expect(host.textContent).toContain('协同发布');
+  compare.mockResolvedValue({ ...current, versions: ['DRAFT', '2', '1'] });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click(),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(host.textContent).not.toContain('协同发布');
+  });
+});
 it('没有关联授权时不请求受限数据', async () => {
   scope.access.relations = false;
   const api = vi.spyOn(appWorkspaceApi, 'extensions');

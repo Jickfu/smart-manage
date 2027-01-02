@@ -47,20 +47,26 @@ function fieldRules(field: BillField, name: string, state: ReturnType<typeof fie
       ...(field.type === 'TEXT' ? { transform: textForValidation } : {}),
       message: name + '不能为空',
     });
-  if (field.type === 'TEXT')
+  if (field.type === 'TEXT') {
+    const min = field.rules?.minLength ?? 0;
+    const max = field.maxLength ?? 255;
     rules.push({
       transform: textForValidation,
-      min: field.rules?.minLength ?? 0,
-      max: field.maxLength ?? 255,
-      message: name + '长度不符合要求',
+      min,
+      max,
+      message: min ? `${name}需填写 ${min} 至 ${max} 个字符` : `${name}最多填写 ${max} 个字符`,
     });
-  if (isMultiple(field))
+  }
+  if (isMultiple(field)) {
+    const min = field.rules?.minCount ?? 0;
+    const max = field.rules?.maxCount ?? 100;
     rules.push({
       type: 'array',
-      min: field.rules?.minCount ?? 0,
-      max: field.rules?.maxCount ?? 100,
-      message: name + '选择数量不符合要求',
+      min,
+      max,
+      message: min ? `${name}需选择 ${min} 至 ${max} 项` : `${name}最多选择 ${max} 项`,
     });
+  }
   if (field.type === 'INTEGER' || field.type === 'DECIMAL') {
     // 不使用 precision 自动舍入。由用户修正精度越界，整数始终按十进制文本校验。
     rules.push({

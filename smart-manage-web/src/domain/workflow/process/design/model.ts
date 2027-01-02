@@ -1,4 +1,5 @@
 import { generateUUID } from '@/utils';
+import type { ApprovalFieldHint } from '@/domain/common/bill/approvalFields';
 import { FLOW_SCHEMA_VERSION } from './types';
 import type {
   FlowEdge,
@@ -180,6 +181,7 @@ export interface FieldChoice {
   label: string;
   value: string;
   type: FieldType;
+  hint?: ApprovalFieldHint;
 }
 export interface DetailChoice {
   value: string;
@@ -202,6 +204,7 @@ export function availableDetails(business?: BusinessFields): DetailChoice[] {
       value,
       type,
       label: business?.detailLabels?.[collection + '.' + value] ?? value,
+      hint: business?.fieldHints?.[collection + '.' + value],
     })),
   }));
 }
@@ -309,6 +312,7 @@ export function availableFields(business?: BusinessFields, model?: FlowModel): F
       value,
       type,
       label: '单据 · ' + (business?.conditionLabels?.[value] ?? value),
+      hint: business?.fieldHints?.[value],
     })),
     ...(model?.variables ?? [])
       .filter((variable) => variable.key)
@@ -318,6 +322,13 @@ export function availableFields(business?: BusinessFields, model?: FlowModel): F
         label: '变量 · ' + (variable.name || variable.key),
       })),
   ];
+}
+/** 仅格式化固定值。历史编码未匹配到当前选项时保留原文，便于核对旧版本。 */
+export function constantLabel(hint: ApprovalFieldHint | undefined, value: string) {
+  if (!value || (hint?.kind !== 'ENUM' && hint?.kind !== 'BOOLEAN')) return value;
+  const option = hint.options.find((item) => item.value === value);
+  if (!option) return value + '（未匹配）';
+  return option.disabled ? option.label + '（已停用）' : option.label;
 }
 export function previewCondition(
   condition: Condition | undefined,
@@ -334,7 +345,7 @@ export function previewCondition(
       // 文本常量可能恰好是字段名称或一整段规则，须和字段引用区分。
       const literal =
         rule.value != null && (left?.type === 'TEXT' || (!left && !isDecimal(rule.value)))
-          ? '“' + rule.value + '”'
+          ? '“' + constantLabel(left?.hint, rule.value) + '”'
           : rule.value;
       const right = rule.valueField ? name(rule.valueField) : literal;
       return [left?.label ?? rule.field, operators[rule.operator], right].filter(Boolean).join(' ');

@@ -1,3 +1,4 @@
+import type { ApprovalFieldHint } from '@/domain/common/bill/approvalFields';
 import type { Plan, Solution } from '../types';
 
 export type Candidate = Pick<
@@ -48,6 +49,7 @@ export type Flow = {
   collections: Record<string, Fields>;
   conditionLabels: Record<string, string>;
   detailLabels: Record<string, string>;
+  fieldHints?: Record<string, ApprovalFieldHint>;
   details: string[];
 };
 export type Mapping = { kind: 'USER' | 'ROLE'; number: string; targetId: string };

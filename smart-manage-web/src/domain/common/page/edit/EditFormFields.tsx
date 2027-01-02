@@ -5,6 +5,7 @@ import RefSelector from '@/domain/common/component/RefSelector';
 import IconSelector from '@/domain/common/component/IconSelector';
 import type { EditField } from './EditPage';
 import { FormFieldCell, FormFieldGrid } from './FormFieldLayout';
+import type { FieldGridColumns } from './fieldGridColumns';
 import {
   getDatePickerValueProps,
   getDateTimePickerValueProps,
@@ -17,7 +18,7 @@ const { TextArea } = Input;
 interface EditFormFieldsProps {
   fields: EditField[];
   editable?: boolean;
-  maxColumns?: 1 | 2 | 4;
+  maxColumns?: FieldGridColumns;
   cellProps?: (key: string) => HTMLAttributes<HTMLDivElement>;
 }
 

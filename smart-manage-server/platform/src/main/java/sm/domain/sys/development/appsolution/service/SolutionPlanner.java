@@ -96,6 +96,8 @@ class SolutionPlanner {
     }
 
     private Review prepare(SolutionPackage bundle, Settings settings) {
+        // 普通包与流程候选预检可能读取存量聚合，等待业务记录锁也必须有界。
+        ledger.limitLockWait();
         Assessment assessment = null;
         DirectoryInstallation.Plan directory = null;
         var manifest = bundle.manifest();

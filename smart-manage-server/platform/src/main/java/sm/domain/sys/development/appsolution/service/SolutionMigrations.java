@@ -1,5 +1,6 @@
 package sm.domain.sys.development.appsolution.service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,10 +33,10 @@ final class SolutionMigrations {
 
     static Map<String, List<Revision>> history(BillDelivery bills, List<BillDelivery.Snapshot> selected) {
         var result = new TreeMap<String, List<Revision>>();
-        for (var snapshot : selected) {
-            var revisions = bills.history(snapshot.objectKey());
-            result.put(snapshot.objectKey(), revisions.stream().map(item -> new Revision(item.version(), SolutionArchive.hash(item.definition()), item.fills())).toList());
-        }
+        var keys = selected.stream().map(BillDelivery.Snapshot::objectKey).collect(Collectors.toSet());
+        bills.visitHistory(keys, (key, item) -> result.computeIfAbsent(key, ignored -> new ArrayList<>())
+                .add(new Revision(item.version(), SolutionArchive.hash(item.definition()), item.fills())));
+        result.replaceAll((key, path) -> List.copyOf(path));
         return result;
     }
 

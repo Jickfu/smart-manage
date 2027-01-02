@@ -331,11 +331,10 @@ function Compare({
         ? '已保存草稿 ' + data.history.version
         : versionLabel(value),
   }));
-  // 发布计划始终从当前草稿加载，历史版本不能作为执行目标。流程只允许重绑最新正式版。
-  const canPublish =
-    data &&
-    !error &&
-    (row.kind === 'FLOW' ? data.candidate === row.publishedVersion : data.candidate === 'DRAFT');
+  // 流程只允许重绑最新正式版。版本列表按发布版本倒序，刷新后选中行可能已过时。
+  const publishableVersion =
+    kind === 'FLOW' ? data?.versions.find((version) => version !== 'DRAFT') : 'DRAFT';
+  const canPublish = data && !error && data.candidate === publishableVersion;
   return (
     <>
       <Flex gap={8} align="center" wrap className="sm-ws-comparison-actions">

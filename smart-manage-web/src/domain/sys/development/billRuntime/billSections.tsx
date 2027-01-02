@@ -48,6 +48,16 @@ function masterFields(
   return fields;
 }
 
+// 分区只承载一张分录表时，将增删和排序操作放入标题栏。混排时保留各表自己的操作区，避免误操作相邻表格。
+function standaloneEntry(control: BillControl): boolean {
+  if (control.type === 'EntryTable') return true;
+  return (
+    (control.type === 'Flex' || control.type === 'Card') &&
+    control.children?.length === 1 &&
+    standaloneEntry(control.children[0]!)
+  );
+}
+
 /** 预览与真实编辑复用相同的表单项、明细集合和控件布局，设计器只提供定义及示例值。 */
 export function billSections(
   definition: BillDefinition,
@@ -122,6 +132,7 @@ export function billSections(
         label
       ),
       collapsible: !card || control.collapsible !== false,
+      contentActions: standaloneEntry(control),
       defaultCollapsed:
         !decorate && card && control.collapsible !== false && Boolean(control.defaultCollapsed),
       content: (editable) => (

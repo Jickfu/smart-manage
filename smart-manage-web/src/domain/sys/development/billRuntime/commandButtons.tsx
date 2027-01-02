@@ -6,7 +6,7 @@ import SyncOutlined from '@ant-design/icons/SyncOutlined';
 import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
 import PlayCircleOutlined from '@ant-design/icons/PlayCircleOutlined';
 import type { PermissionAction } from '@/domain/common/page/access/access';
-import type { BillButtonCommand, BillDefinition } from './types';
+import type { BillButtonCommand } from './types';
 
 const icons = {
   save: SaveOutlined,
@@ -26,14 +26,6 @@ export function commandLabel(command?: BillButtonCommand) {
     </Space>
   ) : (
     command.name
-  );
-}
-export function commandsAt(
-  definition: BillDefinition,
-  position: BillButtonCommand['positions'][number],
-) {
-  return (definition.commands ?? []).filter(
-    (item) => item.enabled !== false && item.positions.includes(position),
   );
 }
 

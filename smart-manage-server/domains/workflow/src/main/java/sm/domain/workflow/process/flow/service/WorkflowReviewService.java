@@ -48,7 +48,7 @@ public class WorkflowReviewService implements WorkflowReview {
             var collections = new TreeMap<String, Map<String, String>>();
             business.detailFields().forEach((key, fields) -> collections.put(key, types(fields)));
             return new Flow(input.code(), business.key(), restricted, model, routes.previous(input.code()), types(business.conditionFields()), collections,
-                    input.details(), business.conditionLabels(), business.detailLabels());
+                    input.details(), business.conditionLabels(), business.detailLabels(), business.fieldHints());
         }
     }
 

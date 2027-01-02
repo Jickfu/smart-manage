@@ -1,7 +1,8 @@
 import { Button, Input, Select, Space, Switch } from 'antd';
 import type { BillButtonCommand, BillDefinition } from '../billRuntime/types';
 import { fieldOptions } from './designOptions';
-import { commandNames, commandWritable, iconLabels, positionNames, positionsOf } from './commands';
+import { commandNames } from '../billRuntime/commandModel';
+import { commandWritable, iconLabels, positionNames, positionsOf } from './commands';
 import FieldConditions from './FieldConditions';
 import { designId } from './model';
 import Property from './Property';

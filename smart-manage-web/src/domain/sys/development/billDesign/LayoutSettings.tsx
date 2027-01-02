@@ -1,5 +1,6 @@
 import { InputNumber, Select, Switch } from 'antd';
 import type { BillControl } from '../billRuntime/types';
+import { fieldGridColumns } from '@/domain/common/page/edit/fieldGridColumns';
 import Property from './Property';
 
 export default function LayoutSettings({
@@ -88,7 +89,7 @@ export default function LayoutSettings({
           <Select
             aria-label="最大列数"
             value={node.maxColumns ?? 4}
-            options={[1, 2, 4].map((value) => ({ value, label: value + ' 列' }))}
+            options={fieldGridColumns.map((value) => ({ value, label: value + ' 列' }))}
             onChange={(maxColumns) => update({ maxColumns })}
           />
         </Property>

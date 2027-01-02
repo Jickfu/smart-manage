@@ -5,6 +5,7 @@ import { App, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import request from '@/api/request';
+import { ApiError } from '@/api/ApiError';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import * as fileDownload from '@/domain/common/dataExchange/fileDownload';
 import { orgQueryKeys } from '@/domain/sys/base/org/queryKeys';
@@ -969,6 +970,7 @@ it('未收到安装响应后重试保留整个请求，成功后不允许重复�
   const install = vi
     .spyOn(appSolutionApi, 'install')
     .mockRejectedValueOnce(new Error())
+    .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 100403, message: '无权重试' }))
     .mockResolvedValueOnce(run);
   vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
   vi.spyOn(client, 'refetchQueries').mockResolvedValue();
@@ -988,9 +990,15 @@ it('未收到安装响应后重试保留整个请求，成功后不允许重复�
   await render(dialog(true));
   await click(buttons('重试原请求')[0]!);
   await click(buttons('重试').at(-1)!);
+  await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+  await click(buttons('取消').at(-1)!);
+  expect(document.body.textContent).toContain(initial.requestId);
+  await click(buttons('重试原请求')[0]!);
+  await click(buttons('重试').at(-1)!);
   await waitFor(() => expect(document.body.textContent).toContain('完成安装'));
-  expect(install).toHaveBeenCalledTimes(2);
+  expect(install).toHaveBeenCalledTimes(3);
   expect(install.mock.calls[1]![0]).toEqual(initial);
+  expect(install.mock.calls[2]![0]).toEqual(initial);
   expect(buttons('安装')).toHaveLength(0);
   expect(client.invalidateQueries).toHaveBeenCalledWith({
     queryKey: billDesignKeys.all,

@@ -1,8 +1,17 @@
+.sm-bd-list-entities:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sm-bd-list-batch {
+  padding: 0 12px 8px;
+}
 .sm-bd-list-target {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   margin-top: 8px;
   color: var(--sm-color-text-secondary);
 }
@@ -11,6 +20,8 @@
   justify-content: space-between;
   align-items: center;
   column-gap: 8px;
+}
+.sm-bd-list-source[draggable='true'] {
   cursor: grab;
 }
 .sm-bd-list-source span {

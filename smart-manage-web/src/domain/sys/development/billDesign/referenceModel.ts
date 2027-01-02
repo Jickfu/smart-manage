@@ -1,4 +1,5 @@
 import type { BillObjectDetail } from '../billObject/types';
+import { ruleSources, type BillRule } from '../billRuntime/businessRules';
 import { isMultiple, isReference, referenceProperties } from '../billRuntime/billValues';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import type { BillDefinition, BillField, BillReferenceProperty } from '../billRuntime/types';
@@ -109,6 +110,30 @@ export function hasCycle(fields: BillField[], field: BillField) {
   );
 }
 
+/** 停用的规则仍保留字段绑定。单字段编辑只拦截这次丢失或改变取值类型的属性，允许逐项修复旧稿。 */
+export function rulePropertyIssue(
+  rules: BillRule[] | null | undefined,
+  fields: Map<string, BillField>,
+  previous?: BillField,
+) {
+  for (const rule of rules ?? []) {
+    for (const { fieldId, property } of ruleSources(rule)) {
+      if (!property || (previous && previous.id !== fieldId)) continue;
+      const prior = previous && referenceProperties(previous).find((item) => item.id === property);
+      if (previous && !prior) continue;
+      const field = fields.get(fieldId);
+      const next =
+        field &&
+        !isMultiple(field) &&
+        referenceProperties(field).find((item) => item.id === property);
+      if (!next || (prior && next.type !== prior.type))
+        return (
+          '请先调整业务规则“' + rule.name + '”中使用的引用属性“' + (prior?.name ?? property) + '”'
+        );
+    }
+  }
+}
+
 export function checkReferences(definition: BillDefinition) {
   for (const { fields } of definition.entities) {
     for (const field of fields) {
@@ -146,5 +171,13 @@ export function checkReferences(definition: BillDefinition) {
       } else if (member || !filter.value?.trim())
         return '请为' + label + '的候选过滤选择来源或填写筛选值';
     }
+  }
+  if (definition.rules?.length) {
+    const fields = new Map(
+      definition.entities.flatMap((entity) =>
+        entity.fields.map((field) => [field.id, field] as const),
+      ),
+    );
+    return rulePropertyIssue(definition.rules, fields);
   }
 }

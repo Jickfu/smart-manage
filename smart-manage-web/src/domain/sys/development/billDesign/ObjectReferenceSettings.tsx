@@ -12,6 +12,7 @@ import type { BillObjectDetail, BillObjectSummary } from '../billObject/types';
 import type { BillObjectReference } from '../billRuntime/types';
 import { maxProperties, objectFields, propertyType } from './referenceModel';
 import Property from './Property';
+import FieldSelector from './FieldSelector';
 import { useReferenceCatalog } from './useReferenceCatalog';
 
 type Row = Pick<BillObjectSummary, 'objectKey' | 'name' | 'version'>;
@@ -62,11 +63,11 @@ export default function ObjectReferenceSettings({
   const { names, properties } = detail ? objectFields(detail) : { names: [], properties: [] };
   const available = new Map(properties.map((item) => [item.id, item]));
   const stale = !!value && detail && value.version !== detail.version;
-  const missing =
-    !!value &&
-    detail &&
-    ((value.nameFieldId && !names.some((item) => item.id === value.nameFieldId)) ||
-      value.properties.some((item) => !available.has(item.id)));
+  const missingName = value?.nameFieldId && !names.some((item) => item.id === value.nameFieldId);
+  const removed = value?.properties.filter((item) => !available.has(item.id)) ?? [];
+  const missing = missingName || removed.length > 0;
+  const fieldKeys = new Map(detail?.fields.map((item) => ['field:' + item.id, item.key]));
+  const snapshots = new Map(value?.properties.map((item) => [item.id, item]));
   function reload() {
     catalog.refresh();
     if (selected && !pickerOnly) void query.refetch();
@@ -182,7 +183,15 @@ export default function ObjectReferenceSettings({
       )}
       {value && detail && (
         <>
-          {missing && <Property title="属性变更">请先移除已失效的名称字段或引用属性</Property>}
+          {missing && (
+            <Property title="属性变更">
+              请先移除已失效的{missingName ? '名称字段' : ''}
+              {missingName && removed.length ? '和' : ''}
+              {removed.length
+                ? '引用属性「' + removed.map((item) => item.name).join('、') + '」'
+                : ''}
+            </Property>
+          )}
           {detail.masterData?.structure === 'TREE' && !treeOnly && (
             <Property title="仅选末级">
               <Switch
@@ -195,12 +204,10 @@ export default function ObjectReferenceSettings({
           )}
           {!detail.masterData && (
             <Property title="名称字段">
-              <Select
+              <FieldSelector
                 aria-label="名称字段"
                 allowClear
-                showSearch={{ optionFilterProp: 'label' }}
                 placeholder="单据编号"
-                popupMatchSelectWidth={280}
                 value={value.nameFieldId ?? undefined}
                 options={names.map((item) => ({
                   value: item.id,
@@ -216,28 +223,37 @@ export default function ObjectReferenceSettings({
               aria-label="引用属性"
               mode="multiple"
               maxCount={maxProperties}
-              showSearch={{ optionFilterProp: 'label' }}
+              showSearch={{ optionFilterProp: ['label', 'value'] }}
               placeholder={detail.masterData ? '选择资料属性' : '选择单头属性'}
-              popupMatchSelectWidth={280}
+              popupMatchSelectWidth={320}
+              status={removed.length ? 'warning' : undefined}
               value={value.properties.map((item) => item.id)}
-              options={properties.map((item) => ({
-                value: item.id,
-                label: item.name + ' · ' + propertyType(item.type),
-                disabled: !!stale && !value.properties.some((selected) => selected.id === item.id),
-              }))}
+              options={[...properties, ...removed].map((item) => {
+                // 升级前已选项仍代表旧版快照。失效项保持可移除，不把新版同名字段误认为原有绑定。
+                const snapshot = snapshots.get(item.id);
+                const shown = stale && snapshot ? snapshot : item;
+                const code = stale && snapshot ? item.id : (fieldKeys.get(item.id) ?? item.id);
+                return {
+                  value: item.id,
+                  label: [
+                    available.has(item.id) ? shown.name : '已失效 · ' + shown.name,
+                    code,
+                    propertyType(shown.type),
+                  ].join(' · '),
+                  disabled: !!stale && !snapshot,
+                };
+              })}
               onChange={(ids: string[]) => {
-                // 仅主动升级才刷新已选属性快照，手动移除失效项时仍保留其他选择。
-                const prior = new Map(value.properties.map((item) => [item.id, item]));
                 onChange({
                   ...value,
-                  properties: ids.map((id) => prior.get(id) ?? available.get(id)!),
+                  properties: ids.map((id) => snapshots.get(id) ?? available.get(id)!),
                 });
               }}
             />
           </Property>
         </>
       )}
-      {children?.(detail)}
+      {children?.(stale ? undefined : detail)}
     </>
   );
 }

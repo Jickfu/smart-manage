@@ -128,6 +128,8 @@ export interface RuleSave {
   name: string;
   rule: Rule;
 }
+export type RuleFile = Pick<RuleSave, 'number' | 'name' | 'rule'>;
+export type RuleFilePreview = RuleFile & { source: BillObjectDetail; target: BillObjectDetail };
 export interface Issue {
   scope: string;
   fieldId?: string | null;

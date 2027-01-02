@@ -3,6 +3,7 @@ import { isEnum } from '../billRuntime/billValues';
 import { getBillFormHandler } from '@/domain/common/registry/domainExtensions';
 import { missingClientHandler } from '../billRuntime/clientHandler';
 import type { BillDefinition } from '../billRuntime/types';
+import { fieldGridColumns } from '@/domain/common/page/edit/fieldGridColumns';
 import { containers, designIndex, fieldTypes, validCode } from './model';
 import type { DesignCatalog } from './types';
 import { acceptsDraftValue, canBindField, canCopyValue, canDefaultFrom } from './designOptions';
@@ -13,7 +14,6 @@ import { checkCommands, isBillCommand } from './commands';
 import { businessPlan, readableBusinessRules } from '../billRuntime/businessRules';
 import { readableNumbering } from '../billRuntime/numbering';
 
-export const packageLimit = 2 * 1024 * 1024;
 export function encodePackage(definition: BillDefinition) {
   return JSON.stringify({ schemaVersion: designVersion(definition), definition }, null, 2);
 }
@@ -220,6 +220,13 @@ function readableBusinessSettings(
 
 // 这里只校验安全展示所需的约束，物理存储、插件及发布权限仍由服务端验证。
 export function readableDefinition(value: unknown): value is BillDefinition {
+  return inspectDefinition(value);
+}
+
+function inspectDefinition(
+  value: unknown,
+  report?: (message: string) => void,
+): value is BillDefinition {
   const ids = new Set<string>();
   function unique(id: unknown): id is string {
     if (!safeKey(id) || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || ids.has(id)) return false;
@@ -368,14 +375,12 @@ export function readableDefinition(value: unknown): value is BillDefinition {
       ['title', 'fieldId', 'entityId', 'placeholder', 'direction', 'justify', 'align'].some(
         (key) => node[key] != null && typeof node[key] !== 'string',
       ) ||
-      ['valueFontSize', 'gap', 'grow', 'width', 'maxColumns', 'columnSpan', 'fontSize'].some(
+      ['valueFontSize', 'gap', 'grow', 'width', 'fontSize'].some(
         (key) => node[key] != null && !Number.isInteger(node[key]),
       ) ||
       ['collapsible', 'defaultCollapsed', 'fullWidth', 'multiline', 'bold', 'wrap'].some(
         (key) => node[key] != null && typeof node[key] !== 'boolean',
       ) ||
-      (node.maxColumns != null && ![1, 2, 4].includes(Number(node.maxColumns))) ||
-      (node.type === 'Card' && depth !== 1) ||
       (node.valueAlign != null && !['left', 'center', 'right'].includes(String(node.valueAlign))) ||
       [node.valueColor, node.valueBackground].some(
         (color) => color != null && (typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color)),
@@ -385,6 +390,26 @@ export function readableDefinition(value: unknown): value is BillDefinition {
       (node.children != null && !Array.isArray(node.children))
     )
       return false;
+    // 导入提示只使用校验过的稳定标识和内置属性名，不回显文件中的字段值或任意文本。
+    if (
+      node.maxColumns != null &&
+      !fieldGridColumns.some((columns) => columns === node.maxColumns)
+    ) {
+      const kind = node.type === 'FieldPanel' ? containers.FieldPanel : '布局控件';
+      report?.(
+        kind + '（' + node.id + '）的最大列数 maxColumns 只能是 ' + fieldGridColumns.join('、'),
+      );
+      return false;
+    }
+    // 一列使用缺省值，整行由 fullWidth 表示，不能把面板列数直接用作字段跨列数。
+    if (node.columnSpan != null && node.columnSpan !== 2 && node.columnSpan !== 3) {
+      report?.('布局控件（' + node.id + '）的字段跨列数 columnSpan 只能是 2、3');
+      return false;
+    }
+    if (node.type === 'Card' && depth !== 1) {
+      report?.('卡片（' + node.id + '）只能放在根容器下');
+      return false;
+    }
     if (owner) {
       if (
         node.type !== 'Field' ||
@@ -393,8 +418,16 @@ export function readableDefinition(value: unknown): value is BillDefinition {
         owners.get(node.fieldId) !== owner ||
         bound.has(node.fieldId) ||
         node.children?.length
-      )
+      ) {
+        report?.(
+          '控件（' +
+            node.id +
+            '）须通过 fieldId 绑定实体（' +
+            owner +
+            '）中尚未使用的字段，不能包含子控件',
+        );
         return false;
+      }
       bound.add(node.fieldId);
       return true;
     }
@@ -414,8 +447,10 @@ export function readableDefinition(value: unknown): value is BillDefinition {
         !entities.has(node.entityId) ||
         node.entityId === head ||
         bound.has(node.entityId)
-      )
+      ) {
+        report?.('分录表格（' + node.id + '）须通过 entityId 绑定尚未使用的分录实体');
         return false;
+      }
       childOwner = node.entityId;
       bound.add(childOwner);
     }
@@ -427,20 +462,27 @@ export function readableDefinition(value: unknown): value is BillDefinition {
   );
 }
 
-export function decodePackage(text: string): BillDefinition | undefined {
+export function decodePackage(
+  text: string,
+  report?: (message: string) => void,
+): BillDefinition | undefined {
+  let issue = '方案包格式或布局绑定无效，请选择设计器导出的 JSON 文件';
   try {
     const file: unknown = JSON.parse(text);
     if (
       record(file) &&
-      readableDefinition(file.definition) &&
+      inspectDefinition(file.definition, (message) => {
+        issue = message;
+      }) &&
       (file.schemaVersion === designVersion(file.definition) ||
         (file.schemaVersion === 1 && designVersion(file.definition) === 2)) &&
       (!file.definition.masterData || !checkMasterData(file.definition))
     )
       return file.definition;
   } catch {
-    // 导入失败由界面统一提示，不回显文件原文。
+    issue = '方案包 JSON 格式无效，请选择设计器导出的 JSON 文件';
   }
+  report?.(issue);
 }
 
 export function checkBindings(definition: BillDefinition, catalog: DesignCatalog) {

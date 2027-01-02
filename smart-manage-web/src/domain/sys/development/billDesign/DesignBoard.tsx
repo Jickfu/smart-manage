@@ -4,7 +4,6 @@ import MoreOutlined from '@ant-design/icons/MoreOutlined';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import {
-  commandLabel,
   copyFieldControl,
   documentArea,
   attachmentArea,
@@ -25,6 +24,8 @@ import type { DesignCatalog } from './types';
 import Toolbox from './Toolbox';
 import Canvas from './Canvas';
 import BatchFieldSettings from './BatchFieldSettings';
+import LayoutDialog from './LayoutDialog';
+import { canArrange, unwrapLayout } from './arrangeLayout';
 import Properties from './Properties';
 import DesignSettings, { type SettingsTab } from './DesignSettings';
 
@@ -58,10 +59,15 @@ export default function DesignBoard({
   allowChanges,
   canFill,
 }: Props) {
-  const { definition, selected } = editor;
+  const { definition } = editor;
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
   const index = useMemo(() => designIndex(definition), [definition]);
+  // 停用、删除或调整显示位置后，原按钮可能已经移出编辑工具栏。
+  const selected =
+    editor.selected.startsWith(toolbarArea + ':') && !index.toolbar.has(editor.selected)
+      ? toolbarArea
+      : editor.selected;
   const node = index.controls.get(selected) ?? definition.layout;
   const parent = index.parents.get(node.id);
   const siblings = parent?.children ?? [];
@@ -91,6 +97,7 @@ export default function DesignBoard({
     setSettings(undefined);
   }
   const [batch, setBatch] = useState(false);
+  const [arranging, setArranging] = useState(false);
   const [target, setTarget] = useState<ChangeTarget>();
   const [drag, setDrag] = useState<Placement>();
   const board = useRef<HTMLDivElement>(null);
@@ -113,6 +120,19 @@ export default function DesignBoard({
     else onEdit(edit(editor, changed));
   }
   function fieldCommand(key: string) {
+    if (key === 'unwrap') {
+      const next = unwrapLayout(definition, selected);
+      if (next)
+        void confirm({
+          type: 'warning',
+          title: '解除容器？',
+          description:
+            '保留其中的控件并移到上一级，移除“' + index.caption(node) + '”及其布局设置。',
+          confirmText: '解除容器',
+          onConfirm: () => onEdit(edit(editor, next)),
+        });
+      return;
+    }
     if (key === 'batch') {
       setBatch(true);
       return;
@@ -133,9 +153,12 @@ export default function DesignBoard({
       return;
     }
     const { reset, ...next } = updated;
-    const apply = () => onEdit(edit(editor, next, merge && selected + ':' + merge));
+    const updatedEditor = edit(editor, next, merge && selected + ':' + merge);
+    if ((editor.fills?.length ?? 0) > (updatedEditor.fills?.length ?? 0))
+      reset.push('存量回填配置');
+    const apply = () => onEdit(updatedEditor);
     if (reset.length) {
-      const objectChanged = 'objectRef' in patch || 'target' in patch;
+      const objectChanged = 'objectRef' in patch || 'target' in patch || 'category' in patch;
       void confirm({
         type: 'warning',
         title: objectChanged ? '更改引用对象？' : '更改字段类型？',
@@ -181,11 +204,8 @@ export default function DesignBoard({
     path.push(...selectionPath.map((item) => ({ id: item.id, title: index.caption(item) })));
   if (selected.startsWith(toolbarArea)) {
     path.push({ id: toolbarArea, title: '操作栏' });
-    if (selected !== toolbarArea)
-      path.push({
-        id: selected,
-        title: commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作',
-      });
+    const button = index.toolbar.get(selected);
+    if (button) path.push({ id: selected, title: button.name });
   }
   if (selected === attachmentArea && definition.attachments)
     path.push({ id: attachmentArea, title: definition.attachments.title || '附件' });
@@ -260,6 +280,13 @@ export default function DesignBoard({
                 >
                   后移
                 </Button>
+                <Button
+                  type="text"
+                  disabled={!canArrange(index, selected)}
+                  onClick={() => setArranging(true)}
+                >
+                  调整布局
+                </Button>
                 <Button type="text" danger disabled={!parent} onClick={remove}>
                   移除控件
                 </Button>
@@ -268,6 +295,14 @@ export default function DesignBoard({
                   menu={{
                     items: [
                       { key: 'copy', label: '复制控件', disabled: node.type !== 'Field' },
+                      {
+                        key: 'unwrap',
+                        label: '解除容器',
+                        disabled:
+                          !parent ||
+                          !node.children?.length ||
+                          (node.type !== 'Flex' && node.type !== 'Card'),
+                      },
                       {
                         key: 'batch',
                         label: '批量设置',
@@ -350,6 +385,18 @@ export default function DesignBoard({
           }}
         />
       )}
+      {arranging && (
+        <LayoutDialog
+          definition={definition}
+          index={index}
+          selected={selected}
+          onClose={() => setArranging(false)}
+          onApply={(result) => {
+            onEdit(edit(editor, result));
+            setArranging(false);
+          }}
+        />
+      )}
       {batch && (
         <BatchFieldSettings
           definition={definition}
@@ -368,7 +415,7 @@ export default function DesignBoard({
           catalog={catalog}
           initialTab={settings}
           focus={focus}
-          commandFocus={commandFocus}
+          commandFocus={commandFocus ?? index.toolbar.get(selected)?.command?.id}
           onClose={closeSettings}
           onApply={(updated) => {
             onEdit(edit(editor, { definition: updated, selected }));

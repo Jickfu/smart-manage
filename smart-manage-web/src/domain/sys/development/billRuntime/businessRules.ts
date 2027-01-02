@@ -85,19 +85,24 @@ export function readableBusinessRules(value: unknown) {
   );
 }
 
-export function ruleInputs(rule: BillRule) {
-  const ids = new Set<string>();
+/** 字段依赖和属性依赖遍历同一组判断、取值分支及嵌套函数参数。 */
+export function ruleSources(rule: BillRule) {
+  const sources: Pick<RuleTest, 'fieldId' | 'property'>[] = [];
   function collect(value?: RuleValue | null) {
-    if (value?.fieldId) ids.add(value.fieldId);
+    if (value?.fieldId) sources.push({ fieldId: value.fieldId, property: value.property });
     value?.arguments?.forEach(collect);
   }
   rule.conditions.forEach((test) => {
-    ids.add(test.fieldId);
-    if (test.otherId) ids.add(test.otherId);
+    sources.push({ fieldId: test.fieldId, property: test.property });
+    if (test.otherId) sources.push({ fieldId: test.otherId });
   });
   collect(rule.whenTrue);
   collect(rule.whenFalse);
-  return ids;
+  return sources;
+}
+
+export function ruleInputs(rule: BillRule) {
+  return new Set(ruleSources(rule).map((source) => source.fieldId));
 }
 
 function columnIndex(definition: BillDefinition) {

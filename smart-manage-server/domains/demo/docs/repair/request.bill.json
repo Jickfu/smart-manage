@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 6,
+  "definition": {
+    "objectKey": "demo.repair.request",
+    "name": "设备报修单",
+    "numbering": {
+      "source": "MANAGED",
+      "scopeType": "ORG",
+      "resetPeriod": "MONTH",
+      "startValue": 1,
+      "segments": [
+        { "sort": 1, "segmentType": "FIXED", "value": "BX" },
+        { "sort": 2, "segmentType": "DATE", "value": "bill.bizDate", "format": "yyyyMM" },
+        { "sort": 3, "segmentType": "SEQUENCE", "length": 5 }
+      ]
+    },
+    "entities": [
+      {
+        "id": "header",
+        "key": "head",
+        "name": "基本信息",
+        "tableName": "t_demo_repair_request",
+        "fields": [
+          {
+            "id": "equipment",
+            "key": "equipment",
+            "name": "设备",
+            "type": "REFERENCE",
+            "column": "equipment",
+            "required": true,
+            "target": "BILL",
+            "objectRef": {
+              "objectKey": "demo.repair.equipment",
+              "version": 1,
+              "nameFieldId": "equipmentName",
+              "properties": [
+                { "id": "field:site", "name": "安装位置", "type": "TEXT" }
+              ]
+            }
+          },
+          {
+            "id": "priority",
+            "key": "priority",
+            "name": "紧急程度",
+            "type": "ENUM",
+            "column": "priority",
+            "required": true,
+            "options": [
+              { "value": "NORMAL", "label": "普通" },
+              { "value": "URGENT", "label": "紧急" }
+            ],
+            "rules": { "defaultValue": "NORMAL" }
+          },
+          { "id": "estimate", "key": "estimate", "name": "预计费用", "type": "DECIMAL", "column": "estimate", "precision": 16, "scale": 2, "required": true },
+          { "id": "issue", "key": "issue", "name": "故障描述", "type": "TEXT", "column": "issue", "maxLength": 300, "required": true },
+          { "id": "urgencyNote", "key": "urgencyNote", "name": "紧急原因", "type": "TEXT", "column": "urgency_note", "maxLength": 200 }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "general",
+          "type": "FieldPanel",
+          "title": "报修信息",
+          "maxColumns": 4,
+          "children": [
+            { "id": "edit_equipment", "type": "Field", "fieldId": "equipment" },
+            { "id": "edit_priority", "type": "Field", "fieldId": "priority" },
+            { "id": "edit_estimate", "type": "Field", "fieldId": "estimate" },
+            { "id": "edit_issue", "type": "Field", "fieldId": "issue", "fullWidth": true, "multiline": true },
+            { "id": "edit_urgencyNote", "type": "Field", "fieldId": "urgencyNote", "fullWidth": true, "multiline": true }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "equipment",
+      "priority",
+      "estimate",
+      "issue"
+    ],
+    "operations": [
+      "save",
+      "submit",
+      "delete"
+    ],
+    "plugins": [
+      {
+        "id": "trimIssue",
+        "key": "trimText",
+        "event": "save.beforeWrite",
+        "enabled": true,
+        "bindings": { "text": "issue" }
+      },
+      {
+        "id": "trimSubmit",
+        "key": "trimText",
+        "event": "submit.beforeWrite",
+        "enabled": true,
+        "bindings": { "text": "issue" }
+      }
+    ],
+    "workflowEnabled": true,
+    "rules": [
+      {
+        "id": "urgentReason",
+        "name": "紧急报修说明",
+        "enabled": true,
+        "targetId": "urgencyNote",
+        "action": "REQUIRED",
+        "stage": "SUBMIT",
+        "match": "ALL",
+        "conditions": [
+          { "fieldId": "priority", "operator": "EQ", "literal": "URGENT" }
+        ],
+        "message": "紧急报修请填写紧急原因"
+      }
+    ]
+  }
+}

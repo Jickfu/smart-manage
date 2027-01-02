@@ -1,8 +1,9 @@
 import { useState, type Key, type ReactNode } from 'react';
-import { Form, Input } from 'antd';
+import { Form } from 'antd';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
+import { ConditionValueInput } from './ConditionValueInput';
 import { availableDetails, availableFields, type DetailChoice } from './model';
 import type { BusinessFields, FlowModel } from './types';
 
@@ -14,6 +15,12 @@ interface Props {
   disabled?: boolean;
   onChange: (next: Record<string, string>) => void;
   children?: ReactNode;
+}
+
+function withSample(values: Record<string, string>, key: string, value: string) {
+  const next = { ...values, [key]: value };
+  if (!value) delete next[key];
+  return next;
 }
 
 /** 明细每行独立序列化，保留数值原文。选中状态和行号仅供编辑，不能混入提交的业务字段。 */
@@ -60,15 +67,14 @@ function SampleTable({
           key: field.value,
           width: 160,
           render: (_value, { row, key }) => (
-            <Input
-              variant="borderless"
-              aria-label={detail.label + '第' + (key + 1) + '行' + field.label}
-              value={row[field.value] ?? ''}
-              placeholder={field.type === 'NUMBER' ? '输入数值' : '输入文本'}
+            <ConditionValueInput
+              field={field}
+              usage="detailSample"
+              label={detail.label + '第' + (key + 1) + '行' + field.label}
+              value={row[field.value]}
               disabled={disabled}
-              onChange={(event) => {
-                const next = { ...row, [field.value]: event.target.value };
-                if (!event.target.value) delete next[field.value];
+              onChange={(sample) => {
+                const next = withSample(row, field.value, sample);
                 update(rows.map((current, index) => (index === key ? next : current)));
               }}
             />
@@ -99,18 +105,13 @@ export function TrialInputs({
           .map((field, index) => (
             <FormFieldCell key={field.value + ':' + index}>
               <Form.Item className="sm-edit-field-content" label={field.label}>
-                <Input
-                  variant="underlined"
-                  aria-label={field.label}
+                <ConditionValueInput
+                  usage="sample"
+                  field={field}
+                  label={field.label}
                   disabled={disabled}
-                  value={samples[field.value] ?? ''}
-                  placeholder={field.type === 'NUMBER' ? '输入数值' : '输入文本'}
-                  onChange={(event) => {
-                    const sample = event.target.value;
-                    const next = { ...samples, [field.value]: sample };
-                    if (!sample) delete next[field.value];
-                    onChange(next);
-                  }}
+                  value={samples[field.value]}
+                  onChange={(sample) => onChange(withSample(samples, field.value, sample))}
                 />
               </Form.Item>
             </FormFieldCell>

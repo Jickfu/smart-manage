@@ -458,6 +458,23 @@ class BillPublicationPostgresTests {
     }
 
     @Test
+    void textBackfillsFollowBusinessBlankSemanticsRegardlessOfDatabaseLocale() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                // 分隔符和全角空格是业务空值。不间断空格有实际内容，不能被数据库环境的空白分类误覆盖。
+                jdbc.update("UPDATE t_sys_triptest SET channel=CASE id WHEN 101 THEN chr(28)||chr(12288) ELSE chr(160)||chr(8239) END");
+                var plan = designs.evolution(request);
+                assertEquals(List.of(), plan.issues());
+                designs.publish(confirmed(request, plan));
+                assertEquals("外勤补录", jdbc.queryForObject("SELECT channel FROM t_sys_triptest WHERE id=101", String.class));
+                assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM t_sys_triptest WHERE id=102 AND channel=chr(160)||chr(8239) AND version=0", Integer.class));
+            });
+        }
+    }
+
+    @Test
     void submittedRowsBlockTheEntireFillAndSamplesNeedSeparatePermission() {
         try (var permissions = evolutionPermissions()) {
             permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.SAMPLES)).thenReturn(false);
@@ -612,6 +629,30 @@ class BillPublicationPostgresTests {
                 assertTrue(context.getBean(BillHistoryService.class).physical(KEY, applied.version(), null).stream().noneMatch(item -> item.drift()));
                 jdbc.update("DELETE FROM public.t_sys_trip_new WHERE id=101");
                 assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.t_sys_trip_new_refs", Integer.class));
+            });
+        }
+    }
+
+    @Test
+    void renamingARegisteredTableRequiresTheOriginalOwnerAndRelationRoleEvenAtPreflight() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                String source = multiReferenceModel();
+                var initial = designs.save(draft(source, null));
+                var installed = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+                var updated = designs.save(draft(source.replace("t_sys_triptest", "t_sys_trip_new"), installed.version()));
+                var request = new BillDesignForm(KEY, updated.version(), null);
+                var publish = confirmed(request, designs.evolution(request));
+                assertEquals(1, jdbc.update("UPDATE t_sys_feature_data_object SET object_role='DETAIL' WHERE object_name='t_sys_triptest_refs'"));
+                var invalidRole = assertThrows(BizException.class, () -> designs.evolution(request));
+                assertTrue(invalidRole.getMsg().contains("t_sys_triptest_refs"), invalidRole::getMsg);
+                assertEquals(1, jdbc.update("DELETE FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest_refs'"));
+                assertThrows(BizException.class, () -> designs.evolution(request));
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                assertEquals("REJECTED", designs.receipt(publish).status());
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_trip_new')::text", String.class));
+                assertEquals(1, designs.detail(request).publishedVersion());
             });
         }
     }

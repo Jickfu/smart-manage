@@ -14,6 +14,8 @@ import { designId } from './model';
 import { acceptsDraftValue, sameKind, fieldDependencies } from './designOptions';
 import PanelGroups from './PanelGroups';
 import Property from './Property';
+import FieldSelector from './FieldSelector';
+import { rulePropertyIssue } from './referenceModel';
 import RuleExpression from './RuleExpression';
 import { ruleColumns, sourceFields, ruleValueIssue, type RuleColumn } from './ruleOptions';
 import { RuleValue } from './RuleValue';
@@ -74,12 +76,11 @@ function ConditionRow({
   );
   return (
     <div className="sm-bd-rule-condition">
-      <Select
+      <FieldSelector
         aria-label="判断字段"
         placeholder="判断字段"
-        showSearch={{ optionFilterProp: 'label' }}
-        value={selected?.value}
-        options={sources.map(({ value, label }) => ({ value, label }))}
+        value={test.property ? test.fieldId + '/' + test.property : test.fieldId}
+        options={sources}
         onChange={(key) => {
           const chosen = sources.find((item) => item.value === key);
           if (chosen) onChange({ ...condition(chosen.fieldId), property: chosen.property });
@@ -126,12 +127,11 @@ function ConditionRow({
               }
             />
           ) : (
-            <Select
+            <FieldSelector
               aria-label="比较字段"
               placeholder="同类型字段"
               value={test.otherId || undefined}
-              showSearch={{ optionFilterProp: 'label' }}
-              options={targets.map(({ value, label }) => ({ value, label }))}
+              options={targets}
               onChange={(otherId) => onChange({ ...test, otherId })}
             />
           )}
@@ -176,6 +176,11 @@ function RuleDialog({
     if (assign && (typing.whenTrue || (rule.conditions.length && typing.whenFalse)))
       return '请先转换表达式或取消录入';
     if (!rule.name.trim() || !target) return '请输入规则名称并选择目标字段';
+    const propertyIssue = rulePropertyIssue(
+      [rule],
+      new Map(scoped.map(({ field }) => [field.id, field])),
+    );
+    if (propertyIssue) return propertyIssue;
     if (!check && target.field.id === definition.dataPolicy?.selfField)
       return '不能用业务规则锁定或修改归属字段';
     if (
@@ -251,11 +256,10 @@ function RuleDialog({
           />
         </Property>
         <Property title="目标字段">
-          <Select
+          <FieldSelector
             aria-label="目标字段"
-            showSearch={{ optionFilterProp: 'label' }}
             placeholder="选择字段，明细字段按行执行"
-            options={columns.map(({ value, label }) => ({ value, label }))}
+            options={columns}
             value={rule.targetId || undefined}
             onChange={(targetId) =>
               update({
@@ -407,6 +411,10 @@ export default function RuleSettings({ definition, node, onChange, onOpenPropert
   );
   const current = fields.find((item) => item.value === node.fieldId)?.field;
   const settings = current ? fieldDependencies(current).filter((item) => item.id) : [];
+  function fieldLabel(id?: string | null) {
+    const column = columns.find((item) => item.value === id);
+    return column ? column.label : '已失效 · ' + id;
+  }
   function save(rule: BillRule) {
     onChange(
       rules.some((item) => item.id === rule.id)
@@ -443,8 +451,7 @@ export default function RuleSettings({ definition, node, onChange, onOpenPropert
                   </Flex>
                   {settings.map((item) => (
                     <div key={item.label}>
-                      {item.label} ·{' '}
-                      {columns.find((source) => source.value === item.id)?.field.name}
+                      {item.label} · {fieldLabel(item.id)}
                     </div>
                   ))}
                 </div>
@@ -475,8 +482,7 @@ export default function RuleSettings({ definition, node, onChange, onOpenPropert
                     </Typography.Text>
                   </Flex>
                   <div>
-                    {columns.find((item) => item.value === rule.targetId)?.field.name} ·{' '}
-                    {actions[rule.action]}
+                    {fieldLabel(rule.targetId)} · {actions[rule.action]}
                   </div>
                   <Typography.Text type="secondary">
                     {rule.stage === 'SUBMIT'

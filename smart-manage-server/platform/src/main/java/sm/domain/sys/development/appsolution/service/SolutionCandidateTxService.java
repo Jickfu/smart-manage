@@ -14,6 +14,7 @@ import sm.domain.sys.development.appsolution.model.form.SolutionDiscardForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionReviewForm;
 import sm.domain.sys.development.appsolution.service.SolutionReviewer.Evaluation;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowReview.Settings;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.current;
@@ -33,6 +34,15 @@ class SolutionCandidateTxService {
     private final JsonMapper json;
 
     record Decision(SolutionCandidateEntity entity, Evaluation evaluation) {
+    }
+
+    /** 查看和试算也需在同一事务内复核历史行及引用。事务仅持续一次查询，不跨越人工审核。 */
+    public Decision detail(SolutionCandidateEntity entity, SolutionPackage bundle) {
+        return new Decision(entity, reviewer.stored(entity, bundle));
+    }
+
+    public Evaluation preview(SolutionPackage bundle, Settings settings) {
+        return reviewer.evaluate(bundle, settings);
     }
 
     public Decision save(SolutionReviewForm request) {

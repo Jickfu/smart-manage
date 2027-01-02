@@ -1,10 +1,12 @@
-import { queryOptions, useQueries } from '@tanstack/react-query';
+import { useContext } from 'react';
+import { queryOptions, useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { billApi } from './api';
 import { sampleReference } from './billSample';
 import { isReference, referenceLabel } from './billValues';
 import type { ListSource } from './listModel';
 import type { BillListFilter } from './listTypes';
 import { billQueryKeys } from './queryKeys';
+import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillOption, BillVersion } from './types';
 
 export type ListPublication = BillVersion & { orgId: string };
@@ -43,19 +45,24 @@ export function listReferenceQuery(
   });
 }
 
-export function listReferenceValue(
-  id: string,
-  source: ListSource,
-  options: BillOption[] | undefined,
-  preview: boolean,
-) {
-  if (preview && id === 'preview') return sampleReference(source.field);
+/** 筛选控件和摘要按相同的候选集合回显。设计画布只有首条示例，预览可切换多个样例。 */
+export function useListReferenceValue(published?: ListPublication) {
+  const examples = useContext(ReferenceResolutionContext)?.examples;
   return (
-    options?.find((item) => item.id === id) ?? {
-      id,
-      name: options || preview ? '引用已失效' : '加载中…',
-    }
-  );
+    id: string,
+    source: ListSource,
+    result: Pick<UseQueryResult<BillOption[]>, 'data' | 'isError'>,
+  ) => {
+    if (published && result.isError) return { id, name: '引用加载失败' };
+    const options = published ? result.data : examples?.get(source.field.id);
+    if (!published && !options && id === 'preview') return sampleReference(source.field);
+    return (
+      options?.find((item) => item.id === id) ?? {
+        id,
+        name: options || !published ? '引用已失效' : '加载中…',
+      }
+    );
+  };
 }
 
 export function useListReferenceLabels(
@@ -77,15 +84,14 @@ export function useListReferenceLabels(
     index.set(item, keys.get(key)!);
   }
   const results = useQueries({ queries });
+  const resolve = useListReferenceValue(published);
   return (item: BillListFilter, source: ListSource) => {
     const position = index.get(item);
     if (position == null) return;
     const result = results[position]!;
     return item.values.map((value) => ({
       value,
-      label: result.isError
-        ? '引用加载失败'
-        : referenceLabel(source.field, listReferenceValue(value, source, result.data, !published)),
+      label: referenceLabel(source.field, resolve(value, source, result)),
     }));
   };
 }

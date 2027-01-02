@@ -53,10 +53,20 @@ const review: Review = {
           model: JSON.stringify({ ...model, nodes: [{ ...model.nodes[0], x: 100 }] }),
         },
       ],
-      fields: { amount: 'NUMBER' },
-      conditionLabels: { amount: '预计金额' },
-      collections: { costs: { amount: 'NUMBER' } },
-      detailLabels: { costs: '预计费用', 'costs.amount': '金额' },
+      fields: { amount: 'NUMBER', travelType: 'TEXT' },
+      conditionLabels: { amount: '预计金额', travelType: '出差类型' },
+      collections: { costs: { amount: 'NUMBER', prepaid: 'TEXT' } },
+      detailLabels: { costs: '预计费用', 'costs.amount': '金额', 'costs.prepaid': '已预付' },
+      fieldHints: {
+        travelType: { kind: 'ENUM', options: [{ value: 'LOCAL', label: '市内', disabled: false }] },
+        'costs.prepaid': {
+          kind: 'BOOLEAN',
+          options: [
+            { value: 'true', label: '是', disabled: false },
+            { value: 'false', label: '否', disabled: false },
+          ],
+        },
+      },
       details: ['生成差旅报销草稿'],
     },
   ],
@@ -72,7 +82,8 @@ const review: Review = {
         priority: 30,
         bindingId: '9007199254740997',
         bindingVersion: 9,
-        condition: '{"logic":"AND","rules":[{"field":"amount","operator":"GE","value":"100"}]}',
+        condition:
+          '{"logic":"AND","rules":[{"field":"amount","operator":"GE","value":"100"},{"field":"travelType","operator":"EQ","value":"LOCAL"}]}',
       },
       business,
       enabled: true,
@@ -156,6 +167,9 @@ it('沿用现场组织、优先级、条件和修订号，指定组织切全部�
   expect(host.querySelector<HTMLInputElement>('input[aria-label="启动条件"]')?.value).toContain(
     '预计金额',
   );
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="启动条件"]')?.value).toContain(
+    '市内',
+  );
   act(() => host.querySelector<HTMLInputElement>('input[type="radio"][value="ALL"]')!.click());
   expect(change).toHaveBeenLastCalledWith({
     routes: [{ ...switched, scope: 'ALL', orgId: null, includeChildren: false }],
@@ -175,6 +189,19 @@ it('试算沿用候选字段及明细，不可将明细 JSON 当作普通变量'
   click('新增明细行');
   expect(change).toHaveBeenLastCalledWith({
     samples: [{ business, variables: { costs: '[{}]' } }],
+  });
+});
+it('候选业务的试算明细保留布尔编码 false，沿用明细字符串格式', async () => {
+  open('samples');
+  click('新增样例');
+  click('新增明细行');
+  const select = host.querySelector<HTMLInputElement>('input[aria-label="预计费用第1行已预付"]')!;
+  await act(async () => {
+    select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLElement>('[title="否"]')!.click());
+  expect(change).toHaveBeenLastCalledWith({
+    samples: [{ business, variables: { costs: '[{"prepaid":"false"}]' } }],
   });
 });
 it('样例中的组织和申请人 ID 相同时分别回显名称', () => {

@@ -106,7 +106,7 @@ public record BillDefinitionForm(
             @Schema(description = "剩余空间占比权重") Integer grow,
             @Schema(description = "主轴排列") String justify,
             @Schema(description = "交叉轴对齐") String align,
-            @Schema(description = "最大列数") Integer maxColumns,
+            @Schema(description = "字段布局面板最大列数，1 至 4，默认 4") Integer maxColumns,
             @Schema(description = "跨列数") Integer columnSpan,
             @Schema(description = "是否占整行") Boolean fullWidth,
             @Schema(description = "是否多行文本") Boolean multiline,

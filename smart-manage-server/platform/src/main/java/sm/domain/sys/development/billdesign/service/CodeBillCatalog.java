@@ -19,6 +19,7 @@ import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillReference;
+import sm.domain.sys.development.billdesign.contract.CodeBillChoices;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
@@ -168,7 +169,8 @@ final class CodeBillCatalog {
             String target = reference == null ? null : reference.type().name();
             String category = reference == null || reference.category().isEmpty() ? null : reference.category();
             String kind = target == null ? scalarType(member) : target;
-            var choices = choices(field, kind);
+            var choices = CodeBillChoices.from(field);
+            require(choices.isEmpty() || "TEXT".equals(kind), "枚举字段类型或选项不匹配：" + field.name());
             require(field.maxLength() == 0 || "TEXT".equals(kind) && field.maxLength() > 0, "文本长度无效：" + key);
             require(field.precision() == 0 && field.scale() == 0 ||
                     "DECIMAL".equals(kind) && field.precision() > 0 && field.scale() >= 0 && field.scale() <= field.precision(), "小数精度无效：" + key);
@@ -178,21 +180,6 @@ final class CodeBillCatalog {
         }
         require(!fields.isEmpty(), "单据未声明任何业务字段：" + type.getSimpleName());
         return fields;
-    }
-
-    private static List<BillDescriptor.Choice> choices(BillField field, String kind) {
-        var codes = field.options();
-        var labels = field.optionLabels();
-        require((codes.length == 0 || "TEXT".equals(kind)) && (labels.length == 0 || labels.length == codes.length),
-                "枚举字段类型或选项不匹配：" + field.name());
-        var unique = new HashSet<String>();
-        var choices = new ArrayList<BillDescriptor.Choice>();
-        for (int index = 0; index < codes.length; index++) {
-            String label = labels.length == 0 ? codes[index] : labels[index];
-            require(!codes[index].isBlank() && unique.add(codes[index]) && !label.isBlank(), "枚举编码重复或名称为空：" + field.name());
-            choices.add(new BillDescriptor.Choice(codes[index], label, false));
-        }
-        return choices;
     }
 
     private static String scalarType(Field field) {

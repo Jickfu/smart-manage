@@ -94,12 +94,21 @@
   }
 }
 
-/* 两列表单整体居中；奇数项保持在左列，避免末项单独居中。 */
-.sm-edit-fields--max-2 {
-  width: 524px;
+/* 紧凑面板整体居中，末行从左列开始。三列直接使用上方的容器查询和跨列计算。 */
+.sm-edit-fields--max-1,
+.sm-edit-fields--max-2,
+.sm-edit-fields--max-3 {
   max-width: 100%;
   margin-right: auto;
   margin-left: auto;
+}
+
+.sm-edit-fields--max-3 {
+  width: 786px;
+}
+
+.sm-edit-fields--max-2 {
+  width: 524px;
 }
 
 .sm-edit-fields--max-2 .sm-edit-field {
@@ -137,9 +146,6 @@
 
 .sm-edit-fields--max-1 {
   width: 262px;
-  max-width: 100%;
-  margin-right: auto;
-  margin-left: auto;
 }
 
 .sm-edit-fields--max-1 .sm-edit-field,

@@ -24,6 +24,16 @@ class BillChecksTests {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
+    void acceptsUpToFourPanelColumnsAndRejectsInvalidSpans() {
+        String panel = MODEL.replace("\"type\":\"FieldPanel\"", "\"type\":\"FieldPanel\",\"maxColumns\":3");
+        assertDoesNotThrow(() -> BillChecks.publish(json.readValue(panel, BillDefinitionForm.class)));
+        for (String value : new String[]{"\"maxColumns\":0", "\"maxColumns\":5", "\"columnSpan\":1", "\"columnSpan\":4"}) {
+            var invalid = json.readValue(panel.replace("\"maxColumns\":3", value), BillDefinitionForm.class);
+            assertThrows(BizException.class, () -> BillChecks.draft(invalid));
+        }
+    }
+
+    @Test
     void unfinishedLayoutCanBeSavedButNotPublished() {
         assertDoesNotThrow(() -> BillChecks.publish(json.readValue(MODEL, BillDefinitionForm.class)));
         var incomplete = json.readValue(MODEL.replace("{\"id\":\"input\",\"type\":\"Field\",\"fieldId\":\"text\"}", ""), BillDefinitionForm.class);

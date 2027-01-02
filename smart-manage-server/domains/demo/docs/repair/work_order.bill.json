@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 4,
+  "definition": {
+    "objectKey": "demo.repair.work_order",
+    "name": "维修工单",
+    "numbering": {
+      "source": "MANAGED",
+      "scopeType": "ORG",
+      "resetPeriod": "MONTH",
+      "startValue": 1,
+      "segments": [
+        { "sort": 1, "segmentType": "FIXED", "value": "WX" },
+        { "sort": 2, "segmentType": "DATE", "value": "bill.bizDate", "format": "yyyyMM" },
+        { "sort": 3, "segmentType": "SEQUENCE", "length": 5 }
+      ]
+    },
+    "entities": [
+      {
+        "id": "header",
+        "key": "head",
+        "name": "基本信息",
+        "tableName": "t_demo_repair_work_order",
+        "fields": [
+          { "id": "requestNo", "key": "requestNo", "name": "报修单号", "type": "TEXT", "column": "request_no", "maxLength": 100, "required": true },
+          {
+            "id": "equipment",
+            "key": "equipment",
+            "name": "设备",
+            "type": "REFERENCE",
+            "column": "equipment",
+            "required": true,
+            "target": "BILL",
+            "objectRef": {
+              "objectKey": "demo.repair.equipment",
+              "version": 1,
+              "nameFieldId": "equipmentName",
+              "properties": [
+                { "id": "field:site", "name": "安装位置", "type": "TEXT" }
+              ]
+            }
+          },
+          {
+            "id": "priority",
+            "key": "priority",
+            "name": "紧急程度",
+            "type": "ENUM",
+            "column": "priority",
+            "required": true,
+            "options": [
+              { "value": "NORMAL", "label": "普通" },
+              { "value": "URGENT", "label": "紧急" }
+            ],
+            "rules": { "defaultValue": "NORMAL" }
+          },
+          { "id": "estimate", "key": "estimate", "name": "预计费用", "type": "DECIMAL", "column": "estimate", "precision": 16, "scale": 2, "required": true },
+          {
+            "id": "actualCost",
+            "key": "actualCost",
+            "name": "实际费用",
+            "type": "DECIMAL",
+            "column": "actual_cost",
+            "precision": 16,
+            "scale": 2,
+            "rules": { "submitRequired": true }
+          },
+          { "id": "issue", "key": "issue", "name": "故障描述", "type": "TEXT", "column": "issue", "maxLength": 300, "required": true },
+          {
+            "id": "result",
+            "key": "result",
+            "name": "维修结果",
+            "type": "TEXT",
+            "column": "result",
+            "maxLength": 500,
+            "rules": { "submitRequired": true }
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "general",
+          "type": "FieldPanel",
+          "title": "维修信息",
+          "maxColumns": 4,
+          "children": [
+            { "id": "edit_requestNo", "type": "Field", "fieldId": "requestNo" },
+            { "id": "edit_equipment", "type": "Field", "fieldId": "equipment" },
+            { "id": "edit_priority", "type": "Field", "fieldId": "priority" },
+            { "id": "edit_estimate", "type": "Field", "fieldId": "estimate" },
+            { "id": "edit_actualCost", "type": "Field", "fieldId": "actualCost" },
+            { "id": "edit_issue", "type": "Field", "fieldId": "issue", "fullWidth": true, "multiline": true },
+            { "id": "edit_result", "type": "Field", "fieldId": "result", "fullWidth": true, "multiline": true }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "requestNo",
+      "equipment",
+      "priority",
+      "estimate",
+      "actualCost",
+      "issue",
+      "result"
+    ],
+    "operations": [
+      "save",
+      "submit",
+      "delete"
+    ],
+    "plugins": [],
+    "sourceLockedFields": [
+      "requestNo",
+      "equipment",
+      "priority",
+      "estimate",
+      "issue"
+    ]
+  }
+}

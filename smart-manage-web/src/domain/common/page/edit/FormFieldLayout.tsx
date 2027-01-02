@@ -1,17 +1,18 @@
 import type { ReactNode, HTMLAttributes } from 'react';
+import type { FieldGridColumns } from './fieldGridColumns';
 import './FormFieldLayout.css';
 
 interface FormFieldGridProps {
   children: ReactNode;
-  /** 限制字段容器的最大列数；两列和单列容器会作为整体居中。 */
-  maxColumns?: 1 | 2 | 4;
+  /** 一至三列的紧凑容器整体居中，窄屏仍按容器可用宽度换行。 */
+  maxColumns?: FieldGridColumns;
 }
 
 interface FormFieldCellProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   /** 占用两个或三个标准字段列。 */
   columnSpan?: 2 | 3;
-  /** 延伸至第四列标准控件的右边缘。 */
+  /** 延伸至当前末列标准控件的右边缘。 */
   fullWidth?: boolean;
 }
 
@@ -22,11 +23,7 @@ interface FormFieldCellProps extends HTMLAttributes<HTMLDivElement> {
  * FormFieldLayout.css 中的既有容器查询负责。
  */
 export function FormFieldGrid({ children, maxColumns = 4 }: FormFieldGridProps) {
-  const className = [
-    'sm-edit-fields',
-    maxColumns === 2 ? 'sm-edit-fields--max-2' : '',
-    maxColumns === 1 ? 'sm-edit-fields--max-1' : '',
-  ]
+  const className = ['sm-edit-fields', maxColumns < 4 ? 'sm-edit-fields--max-' + maxColumns : '']
     .filter(Boolean)
     .join(' ');
 

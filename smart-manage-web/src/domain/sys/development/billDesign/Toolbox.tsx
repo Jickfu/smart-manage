@@ -26,8 +26,6 @@ import type { BillControl, BillDefinition } from '../billRuntime/types';
 import {
   fieldTypes,
   acceptsTool,
-  commandLabel,
-  formCommands,
   documentArea,
   attachmentArea,
   systemArea,
@@ -175,9 +173,9 @@ export default function Toolbox({
     {
       key: toolbarArea,
       title: '操作栏',
-      children: formCommands(definition)
-        .filter((key) => matches(key, commandLabel[key]))
-        .map((key) => ({ key: toolbarArea + ':' + key, title: commandLabel[key] })),
+      children: Array.from(index.toolbar)
+        .filter(([, item]) => matches(item.operation, item.command?.id, item.name))
+        .map(([key, item]) => ({ key, title: item.name })),
     },
     {
       key: systemArea,

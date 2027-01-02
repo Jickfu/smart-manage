@@ -3,6 +3,7 @@ package sm.domain.sys.development.billdesign.contract;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import sm.system.workflow.WorkflowBusiness;
 
@@ -48,7 +49,8 @@ public interface BillDelivery {
 
     Snapshot export(String objectKey);
 
-    List<Revision> history(String objectKey);
+    /** 在组包事务内按对象键、版本号逐条读取，消费方仅保留摘要和迁移声明。 */
+    void visitHistory(Set<String> objectKeys, BiConsumer<String, Revision> visitor);
 
     Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication, List<BillEvolution.Fill> fills);
 

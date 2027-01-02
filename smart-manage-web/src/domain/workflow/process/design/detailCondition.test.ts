@@ -86,3 +86,33 @@ it('计数无需统计字段，须提供比较方式和阈值。没有样例行�
   expect(previewCondition(group(rule), fields, details)).toBe('预计费用明细的行数 大于等于 1');
   expect(trialVariables(business, { total: '250' })).toEqual({ total: '250', entries: '[]' });
 });
+it('单头与明细按各自的字段路径显示常量名称，同类型字段比较仍引用字段', () => {
+  const source: Business = {
+    ...business,
+    conditionFields: { item: 'TEXT', code: 'TEXT' },
+    conditionLabels: { item: '项目类别', code: '备用编码' },
+    fieldHints: {
+      item: { kind: 'ENUM', options: [{ value: 'A', label: '差旅', disabled: false }] },
+      'entries.item': { kind: 'ENUM', options: [{ value: 'A', label: '交通', disabled: false }] },
+    },
+  };
+  const head = availableFields(source);
+  const rows = availableDetails(source);
+  const condition: Condition = {
+    logic: 'AND',
+    rules: [
+      { field: 'item', operator: 'EQ', value: 'A' },
+      { field: 'item', operator: 'NE', valueField: 'code' },
+      {
+        collection: 'entries',
+        aggregate: 'ANY',
+        filter: { logic: 'AND', rules: [{ field: 'item', operator: 'EQ', value: 'A' }] },
+      },
+    ],
+  };
+  expect(conditionError(condition, head, rows)).toBeUndefined();
+  const summary = previewCondition(condition, head, rows);
+  expect(summary).toContain('单据 · 项目类别 等于 “差旅”');
+  expect(summary).toContain('单据 · 项目类别 不等于 单据 · 备用编码');
+  expect(summary).toContain('费用项目 等于 “交通”');
+});

@@ -181,7 +181,8 @@ final class BillChecks {
         range(node.grow(), 0, 12, "伸缩权重");
         check(node.color() == null || node.color().matches("#[a-fA-F0-9]{6}"), "颜色请输入六位十六进制色值");
         check((node.direction() == null || Set.of("row", "column").contains(node.direction())) && (node.align() == null || Set.of("start", "center", "end", "stretch").contains(node.align())) && (node.justify() == null || Set.of("start", "center", "end", "space-between").contains(node.justify())), "布局方向或对齐方式无效");
-        check((node.maxColumns() == null || Set.of(1, 2, 4).contains(node.maxColumns())) && (node.columnSpan() == null || Set.of(2, 3).contains(node.columnSpan())), "布局列数无效");
+        range(node.maxColumns(), 1, 4, "最大列数");
+        range(node.columnSpan(), 2, 3, "字段跨列数");
         if (owner != null) {
             check("Field".equals(node.type()) && node.entityId() == null && (node.children() == null || node.children().isEmpty()) && tree.owners().remove(node.fieldId(), owner), "字段重复、没有绑定或所属实体不正确");
             return;

@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +43,12 @@ import static sm.domain.sys.development.billdesign.service.BillTableFields.table
 @RequiredArgsConstructor
 class BillBackfill {
     private static final int MAX_CELLS = 500;
+    // 一张单据可能含多个满行分录。分批加载整单，避免把 500 张单及全部分录同时留在内存中。
+    private static final int DRAFT_BATCH_SIZE = 25;
+    private static final long CHECK_BUDGET_NANOS = 15_000_000_000L;
+    // 数据库的空白字符分类受排序区域影响。用与 String.isBlank 相同的字符集合生成固定 SQL 字面量。
+    private static final String WHITESPACE = IntStream.rangeClosed(1, Character.MAX_VALUE).filter(Character::isWhitespace)
+            .mapToObj(code -> "\\%04x".formatted(code)).collect(Collectors.joining("", "U&'", "'"));
     private final JdbcTemplate jdbc;
     private final CurrentUserContext user;
     private final BillTableStore tables;
@@ -82,6 +89,7 @@ class BillBackfill {
         if (!fills.isEmpty()) {
             StpUtil.checkPermission(BillDesignPermission.BACKFILL);
         }
+        long start = System.nanoTime();
         var issues = new LinkedHashSet<String>();
         var targets = new LinkedHashMap<String, Target>();
         var affected = new TreeSet<Long>();
@@ -91,6 +99,7 @@ class BillBackfill {
                 if (!ids.contains(field.id())) {
                     continue;
                 }
+                checkBudget(start);
                 var scope = scope(installed, entity.id(), field.id());
                 int count = scope.count(jdbc);
                 String label = entity.name() + " / " + field.name() + "：";
@@ -138,29 +147,42 @@ class BillBackfill {
                 provider.backfillProtectedFields(installed.objectKey(), affected).forEach((id, fields) -> protectedFields.computeIfAbsent(id, ignored -> new HashSet<>()).addAll(fields));
             }
             var evaluator = new BillRulePlan(next, functions);
-            long start = System.nanoTime();
-            for (Long id : affected) {
-                check(System.nanoTime() - start < 15_000_000_000L, "回填检查超时，请分步处理或安排维护窗口");
-                try {
-                    var draft = inspectDraft(installed, next, id, targets, evaluator, protectedFields.getOrDefault(id, Set.of()), sample);
-                    drafts.add(draft);
-                    for (var write : draft.writes()) {
-                        passed.merge(write.field().id(), 1, Integer::sum);
+            var idsToCheck = List.copyOf(affected);
+            for (int offset = 0; offset < idsToCheck.size(); offset += DRAFT_BATCH_SIZE) {
+                checkBudget(start);
+                var batch = idsToCheck.subList(offset, Math.min(offset + DRAFT_BATCH_SIZE, idsToCheck.size()));
+                var records = tables.backfillBatch(installed, user.getOrgId(), user.getUserId(), batch);
+                if (records.size() != batch.size()) {
+                    issues.add("存在当前组织或可编辑范围之外的记录，不能部分执行");
+                }
+                for (var record : records) {
+                    checkBudget(start);
+                    try {
+                        var draft = inspectDraft(record, next, targets, evaluator, protectedFields.getOrDefault(record.id(), Set.of()), sample);
+                        drafts.add(draft);
+                        for (var write : draft.writes()) {
+                            passed.merge(write.field().id(), 1, Integer::sum);
+                        }
+                    } catch (BizException invalid) {
+                        // 行级异常不回传实际值、组织、ID 或业务规则内部异常。
+                        issues.add("存量记录未通过类型、引用或业务规则校验，请检查回填来源和编辑条件");
+                    } catch (Blocked blocked) {
+                        issues.add(blocked.getMessage());
                     }
-                } catch (BizException invalid) {
-                    // 行级异常不回传实际值、组织、ID 或业务规则内部异常。
-                    issues.add("存量记录未通过类型、引用或业务规则校验，请检查回填来源和编辑条件");
-                } catch (Blocked blocked) {
-                    issues.add(blocked.getMessage());
                 }
             }
         }
+        checkBudget(start);
         var steps = targets.values().stream().filter(target -> target.affected() > 0 || target.compute() != null)
                 .map(target -> target.step(passed.getOrDefault(target.field().id(), 0))).toList();
         if (issues.isEmpty()) {
             check(steps.stream().allMatch(step -> step.affected() == step.passed()), "回填范围已变化，请重新预检");
         }
         return new Plan(steps, List.copyOf(issues), List.copyOf(drafts));
+    }
+
+    private static void checkBudget(long start) {
+        check(System.nanoTime() - start < CHECK_BUDGET_NANOS, "回填检查超时，请分步处理或安排维护窗口");
     }
 
     private void checkUpdates(String name) {
@@ -203,22 +225,16 @@ class BillBackfill {
     private static String empty(Field field) {
         String key = column(field);
         return switch (field.type()) {
-            case "TEXT" -> "(" + key + " IS NULL OR " + key + " ~ '^[[:space:]]*$')";
+            case "TEXT" -> "(" + key + " IS NULL OR pg_catalog.btrim(" + key + ", " + WHITESPACE + ")='')";
             case "MULTI_ENUM" -> "coalesce(cardinality(" + key + "),0)=0";
             default -> key + " IS NULL";
         };
     }
 
-    private Draft inspectDraft(BillDefinitionForm installed, BillDefinitionForm next, long id, Map<String, Target> targets, BillRulePlan plan, Set<String> frozen, boolean sample) {
+    private Draft inspectDraft(BillRecordVO before, BillDefinitionForm next, Map<String, Target> targets, BillRulePlan plan, Set<String> frozen, boolean sample) {
         long org = user.getOrgId();
         long actor = user.getUserId();
-        BillRecordVO before;
-        try {
-            tables.requireWriteAccess(installed, org, actor, id, false);
-            before = tables.detail(installed, org, actor, id);
-        } catch (BizException denied) {
-            throw new Blocked("存在当前组织或可编辑范围之外的记录，不能部分执行");
-        }
+        long id = before.id();
         if (!StandardBillStatus.SAVED.getValue().equals(before.billStatus())) {
             throw new Blocked("存在已提交或已审核的历史单据，不能自动回填，请先调整必填策略");
         }
@@ -284,16 +300,31 @@ class BillBackfill {
     }
 
     void execute(BillDefinitionForm model, Plan plan) {
+        if (plan.drafts().isEmpty()) {
+            return;
+        }
         long actor = user.getUserId();
+        var updates = new LinkedHashMap<String, List<Object[]>>();
+        var versions = new ArrayList<Object[]>();
         for (var draft : plan.drafts()) {
             for (var write : draft.writes()) {
                 var field = write.field();
                 String sql = "UPDATE " + table(model, write.section()) + " SET " + column(field) + "=?,update_time=now(),update_user=? WHERE id=? AND " + empty(field);
-                current(jdbc.update(sql, BillTableFields.parameter(field, write.value()), actor, write.rowId()) == 1);
+                updates.computeIfAbsent(sql, ignored -> new ArrayList<>()).add(new Object[]{BillTableFields.parameter(field, write.value()), actor, write.rowId()});
             }
-            String head = table(model, model.entities().getFirst());
-            current(jdbc.update("UPDATE " + head + " SET version=version+1,update_time=now(),update_user=? WHERE id=? AND version=? AND bill_status=?",
-                    actor, draft.id(), draft.version(), StandardBillStatus.SAVED.getValue()) == 1);
+            versions.add(new Object[]{actor, draft.id(), draft.version(), StandardBillStatus.SAVED.getValue()});
+        }
+        // 先按目标列批量补齐，整单版本最后只推进一次。任何一行未命中均使发布事务回滚。
+        updates.forEach(this::updateBatch);
+        String head = table(model, model.entities().getFirst());
+        updateBatch("UPDATE " + head + " SET version=version+1,update_time=now(),update_user=? WHERE id=? AND version=? AND bill_status=?", versions);
+    }
+
+    private void updateBatch(String sql, List<Object[]> arguments) {
+        var counts = jdbc.batchUpdate(sql, arguments);
+        current(counts.length == arguments.size());
+        for (int count : counts) {
+            current(count == 1);
         }
     }
 }

@@ -1,7 +1,8 @@
 import { useState, type ComponentProps } from 'react';
 import { Button, Space, Tag } from 'antd';
 import type { PermissionAction } from '@/domain/common/page/access/access';
-import { commandsAt, commandLabel } from './commandButtons';
+import { commandLabel } from './commandButtons';
+import { commandsAt } from './commandModel';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';

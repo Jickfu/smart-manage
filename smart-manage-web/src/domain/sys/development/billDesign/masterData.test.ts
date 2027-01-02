@@ -46,8 +46,10 @@ it('启停操作允许校验与写入后插件，禁止写入前改值和无效�
   plugin.event = 'disable.beforeWrite';
   expect(decodePackage(encodePackage(definition))).toBeUndefined();
   plugin.event = 'disable.validate';
+  definition.layout.children![0]!.maxColumns = 3;
+  expect(decodePackage(encodePackage(definition))).toEqual(definition);
   expect(
-    decodePackage(encodePackage(definition).replace('"maxColumns": 4', '"maxColumns": 3')),
+    decodePackage(encodePackage(definition).replace('"maxColumns": 3', '"maxColumns": 5')),
   ).toBeUndefined();
 });
 

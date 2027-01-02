@@ -214,6 +214,7 @@ class WorkflowPostgresTests {
         var other = new FeaturePath(1L, "测试", 1, 2L, "流程", 1, 4L, "test/process/leave", "请假", 2, true);
         var leave = mock(WorkflowBusiness.class);
         when(leave.key()).thenReturn("leave." + business);
+        when(leave.fieldHints()).thenReturn(Map.of("bizDate", new WorkflowBusiness.FieldHint(WorkflowBusiness.InputKind.DATE, List.of())));
         when(leave.featureKey()).thenReturn(other.featureKey());
         var keys = Set.of(source.featureKey(), other.featureKey());
         when(features.findVisiblePaths(keys)).thenReturn(List.of(other));
@@ -222,6 +223,7 @@ class WorkflowPostgresTests {
         var candidates = directory.visibleBusinesses(features);
         assertEquals(1, candidates.size());
         assertEquals(leave.key(), candidates.getFirst().getKey());
+        assertEquals(leave.fieldHints(), candidates.getFirst().getFieldHints());
         var workspace = new WorkflowWorkspaceService(database.jdbc, directory, features);
         try (var permissions = org.mockito.Mockito.mockStatic(StpUtil.class)) {
             permissions.when(() -> StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);

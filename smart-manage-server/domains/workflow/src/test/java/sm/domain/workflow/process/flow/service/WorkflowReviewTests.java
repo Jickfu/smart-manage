@@ -177,6 +177,7 @@ class WorkflowReviewTests {
         release.setAutomationAuthorized(false);
         release.setVersion(1);
         assertThat(target.digest()).isEqualTo(baseline.digest());
+        when(business.fieldHints()).thenReturn(Map.of("bizDate", new WorkflowBusiness.FieldHint(WorkflowBusiness.InputKind.DATE, List.of())));
         var denied = service.assess(managed, candidates, settings, Set.of(), Set.of());
         assertThat(denied.evidence()).isNotEqualTo(renamed.evidence());
         assertThat(denied.issues()).anyMatch(reason -> reason.contains("授权已收回"));
@@ -184,6 +185,7 @@ class WorkflowReviewTests {
         assertThat(denied.flows()).singleElement().satisfies(flow -> {
             assertThat(flow.previous()).hasSize(1);
             assertThat(flow.details()).anyMatch(detail -> detail.contains("授权已收回"));
+            assertThat(flow.fieldHints()).containsKey("bizDate");
         });
 
         when(business.revision()).thenReturn("3");

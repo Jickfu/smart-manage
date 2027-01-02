@@ -41,7 +41,6 @@ public class AppSolutionService {
     private final AppSolutionMapper mapper;
     private final AppSolutionConverter converter;
     private final SolutionLedger ledger;
-    private final SolutionPlanner planner;
     private final BillDelivery bills;
     private final ConversionDelivery rules;
     private final ReportDelivery reports;
@@ -97,7 +96,7 @@ public class AppSolutionService {
     }
 
     public SolutionPlanVO plan(SolutionPlanForm request) {
-        return planner.plan(archive.read(request.content())).view();
+        return tx.plan(archive.read(request.content()));
     }
 
     public PageData<SolutionInstalledVO> installedPage(SolutionPageForm request) {

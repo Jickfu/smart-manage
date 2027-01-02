@@ -1,4 +1,5 @@
 import { designDiff, templatePathTitle } from './designDiff';
+import { arrangeLayout, canArrange, layoutTargets, unwrapLayout } from './arrangeLayout';
 import { describe, it, expect } from 'vitest';
 import {
   acceptsTool,
@@ -31,6 +32,103 @@ function add(definition: BillDefinition, action: Placement, ancestor?: string): 
   return changed;
 }
 const text = { kind: 'create', tool: 'TEXT' } as const;
+
+describe('组合与调整布局', () => {
+  it('拆分保留字段身份与原顺序，整组移动只产生一次撤销', () => {
+    const first = add(travel(), text);
+    expect(canArrange(designIndex(first.definition), first.selected)).toBe(false);
+    const second = add(first.definition, text);
+    const third = add(second.definition, text);
+    const definition = third.definition;
+    const panel = definition.layout.children![0]!;
+    panel.maxColumns = 3;
+    panel.children![0]!.fullWidth = true;
+    const split = arrangeLayout(definition, third.selected, {
+      kind: 'FieldPanel',
+      ids: [third.selected, first.selected],
+      title: '补充信息',
+    });
+    if (typeof split === 'string') throw new Error(split);
+    expect(split.definition.entities).toEqual(definition.entities);
+    expect(split.definition.layout.children).toMatchObject([
+      { id: panel.id, children: [{ id: second.selected }] },
+      {
+        id: split.selected,
+        title: '补充信息',
+        maxColumns: 3,
+        children: [{ id: first.selected, fullWidth: true }, { id: third.selected }],
+      },
+    ]);
+    expect(panel.children).toHaveLength(3);
+    expect(decodePackage(encodePackage(split.definition))).toEqual(split.definition);
+    const moved = arrangeLayout(split.definition, first.selected, {
+      kind: 'move',
+      target: panel.id,
+      ids: [third.selected, first.selected],
+    });
+    if (typeof moved === 'string') throw new Error(moved);
+    expect(moved.definition.layout.children![0]!.children!.map((item) => item.id)).toEqual([
+      second.selected,
+      first.selected,
+      third.selected,
+    ]);
+    const editor = edit(openDraft({ definition: split.definition }), moved);
+    expect(step(editor, true).definition).toEqual(split.definition);
+    expect(step(step(editor, true), false).definition).toEqual(moved.definition);
+  });
+
+  it('卡片、Flex 组合和解除保留表格，排除移动到自身、子树或其他实体', () => {
+    const original = add(travel(), { kind: 'create', tool: 'EntryTable' });
+    const row = add(original.definition, text, original.selected);
+    const [panel, table] = row.definition.layout.children!;
+    const ids = [table!.id, panel!.id];
+    const card = arrangeLayout(row.definition, panel!.id, { kind: 'Card', ids, title: '申请' });
+    if (typeof card === 'string') throw new Error(card);
+    expect(card.definition.layout.children).toMatchObject([
+      { type: 'Card', collapsible: true, children: [panel, table] },
+    ]);
+    expect(unwrapLayout(card.definition, card.selected)?.definition).toEqual(row.definition);
+    const flex = arrangeLayout(card.definition, panel!.id, { kind: 'Flex', ids, direction: 'row' });
+    if (typeof flex === 'string') throw new Error(flex);
+    const index = designIndex(flex.definition);
+    expect(
+      layoutTargets(flex.definition.layout, index, index.controls.get(card.selected)!, [
+        flex.selected,
+      ]).map((item) => item.value),
+    ).toEqual([flex.definition.layout.id]);
+    expect(canArrange(index, row.selected)).toBe(false);
+    expect(unwrapLayout(flex.definition, table!.id)).toBeUndefined();
+    expect(
+      arrangeLayout(flex.definition, flex.selected, {
+        kind: 'move',
+        ids: [flex.selected],
+        target: panel!.id,
+      }),
+    ).toContain('目标容器');
+    expect(arrangeLayout(flex.definition, panel!.id, { kind: 'Card', ids })).toContain('不支持');
+    expect(
+      arrangeLayout(flex.definition, panel!.id, {
+        kind: 'move',
+        ids: [panel!.id, row.selected],
+        target: flex.definition.layout.id,
+      }),
+    ).toContain('同一容器');
+  });
+
+  it('组合超过嵌套深度时整组拒绝，原容器保持不变', () => {
+    const field = add(travel(), text);
+    let model = field.definition;
+    let child = model.layout.children![0]!.id;
+    for (let count = 0; count < 9; count++) {
+      const result = arrangeLayout(model, child, { kind: 'Flex', ids: [child] });
+      if (typeof result === 'string') throw new Error(result);
+      model = result.definition;
+      child = result.selected;
+    }
+    expect(arrangeLayout(model, child, { kind: 'Flex', ids: [child] })).toContain('12 层');
+    expect(readableDefinition(model)).toBe(true);
+  });
+});
 const entry = { kind: 'create', tool: 'EntryTable' } as const;
 const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
@@ -47,6 +145,40 @@ describe('单据设计器命令', () => {
     const removed = edit(renamed, { definition: installed, selected: installed.layout.id });
     expect(removed.fills).toEqual([]);
     expect(step(removed, true).fills).toEqual(fills);
+  });
+
+  it('新增字段改为其他资料分类或多选资料后，原编码不再参与回填且可撤销', () => {
+    const installed = travel();
+    const { definition, selected } = add(installed, text);
+    const field = definition.entities[0]!.fields[0]!;
+    Object.assign(field, { type: 'BASIC', category: 'travel_type' });
+    const fills = [{ fieldId: field.id, mode: 'CODE' as const, value: 'A' }];
+    const initial = openDraft({ definition, installed, version: 3, publishedVersion: 2, fills });
+    for (const patch of [
+      { category: 'expense_type' },
+      { type: 'MULTI_REFERENCE', target: 'BASIC' },
+    ]) {
+      const next = structuredClone(definition);
+      Object.assign(next.entities[0]!.fields[0]!, patch);
+      const changed = edit(initial, { definition: next, selected });
+      expect(changed.fills).toEqual([]);
+      expect(step(changed, true).fills).toEqual(fills);
+    }
+  });
+
+  it('停用标准按钮恢复默认入口，停用操作则不生成对应入口，自定义编码不占用退出', () => {
+    const model = travel();
+    model.operations.push('submit');
+    model.commands = [
+      { id: 'draft', name: '另存申请', operation: 'save', enabled: false, positions: ['edit'] },
+      { id: 'send', name: '发起审批', operation: 'submit', enabled: false, positions: ['edit'] },
+      { id: 'exit', name: '整理文本', operation: 'custom', enabled: true, positions: ['edit'] },
+    ];
+    const labels = () => Array.from(designIndex(model).toolbar.values(), (item) => item.name);
+    expect(labels()).toEqual(['保存', '提交', '整理文本', '退出']);
+    model.operations = ['save'];
+    model.commands = model.commands.filter((item) => item.operation !== 'submit');
+    expect(labels()).toEqual(['保存', '整理文本', '退出']);
   });
 
   it('操作和控件事件要求新格式，拒绝不支持的位置或参数类型', () => {
@@ -424,6 +556,22 @@ describe('单据方案包', () => {
       expect(readableDefinition({ ...travel(), objectKey: 'demo.office.' + code })).toBe(false);
     }
     expect(readableDefinition({ ...travel(), objectKey: 'demo.office.travel_1' })).toBe(true);
+  });
+  it('设计文件区分面板最大列数和字段跨列数，定位不受支持的占位', () => {
+    const model = add(travel(), text).definition;
+    const panel = model.layout.children![0]!;
+    const control = panel.children![0]!;
+    panel.maxColumns = 3;
+    for (const span of [2, 3] as const) {
+      control.columnSpan = span;
+      expect(decodePackage(encodePackage(model))).toEqual(model);
+    }
+    for (const invalid of [1, 4]) {
+      const issues: string[] = [];
+      const file = encodePackage(model).replace('"columnSpan": 3', '"columnSpan": ' + invalid);
+      expect(decodePackage(file, (message) => issues.push(message))).toBeUndefined();
+      expect(issues).toEqual(['布局控件（' + control.id + '）的字段跨列数 columnSpan 只能是 2、3']);
+    }
   });
   it('保持实体、列表、操作、布局和插件，拒绝外部异常结构及跨实体绑定', () => {
     const model = add(travel(), text).definition;

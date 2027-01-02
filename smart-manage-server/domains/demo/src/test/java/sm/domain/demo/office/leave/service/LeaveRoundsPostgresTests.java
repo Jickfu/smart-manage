@@ -213,6 +213,9 @@ class LeaveRoundsPostgresTests {
             return new DataScope(false, true, Set.of(11L), 7L);
         });
         var participant = new LeaveWorkflowParticipant(database.session().getMapper(LeaveMapper.class), scope);
+        var options = participant.fieldHints().get("leaveType").options();
+        assertThat(options).extracting(option -> option.value()).containsExactly("ANNUAL", "SICK", "PERSONAL", "OTHER");
+        assertThat(options).extracting(option -> option.label()).containsExactly("年假", "病假", "事假", "其他");
         var ids = List.of(-944302003L, -944302002L, -944302001L);
         var number = "LV-%_\\2026";
         database.transaction.executeWithoutResult(status -> {

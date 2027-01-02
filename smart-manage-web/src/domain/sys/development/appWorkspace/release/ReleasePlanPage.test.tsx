@@ -237,6 +237,7 @@ it('执行响应丢失时沿用原请求重试，失败回执不可再次执行�
   const execute = vi
     .spyOn(releaseApi, 'execute')
     .mockRejectedValueOnce(new Error('网络中断'))
+    .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 100409, message: '请求锁冲突' }))
     .mockResolvedValueOnce({
       ...checked,
       version: 3,
@@ -251,7 +252,10 @@ it('执行响应丢失时沿用原请求重试，失败回执不可再次执行�
   await waitFor(() => expect(document.body.textContent).toContain('确认执行发布'));
   await click('执行发布');
   await waitFor(() => expect(button('重试原请求')?.disabled).toBe(false));
-  // 应用级确认框网络失败后保留，可以取消并由计划页按原请求号重开确认。
+  // 确认框内直接重试遇到锁冲突，不能据此解除第一笔请求的锁定。
+  await click('执行发布');
+  await waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(button('重试原请求')?.disabled).toBe(false));
   await click('取消');
   await render({ active: false });
   expect(button('重试原请求')?.disabled).toBe(true);
@@ -262,6 +266,7 @@ it('执行响应丢失时沿用原请求重试，失败回执不可再次执行�
   await click('重试');
   await waitFor(() => expect(host.textContent).toContain('预检后版本已改变'));
   expect(execute.mock.calls[0]?.[0]).toEqual(execute.mock.calls[1]?.[0]);
+  expect(execute.mock.calls[0]?.[0]).toEqual(execute.mock.calls[2]?.[0]);
   expect(button('执行发布')?.disabled).toBe(true);
   expect(delivery.refreshResources).not.toHaveBeenCalled();
   await click('预检');
@@ -270,8 +275,8 @@ it('执行响应丢失时沿用原请求重试，失败回执不可再次执行�
   await waitFor(() => expect(document.body.textContent).toContain('确认执行发布'));
   await click('执行发布');
   await waitFor(() => expect(host.textContent).toContain('协同发布成功'));
-  expect(execute.mock.calls[2]?.[0].version).toBe(4);
-  expect(execute.mock.calls[2]?.[0].requestId).not.toBe(execute.mock.calls[0]?.[0].requestId);
+  expect(execute.mock.calls[3]?.[0].version).toBe(4);
+  expect(execute.mock.calls[3]?.[0].requestId).not.toBe(execute.mock.calls[0]?.[0].requestId);
   expect(delivery.refreshResources).toHaveBeenCalledOnce();
 });
 

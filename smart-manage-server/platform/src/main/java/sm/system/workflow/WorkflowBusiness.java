@@ -55,6 +55,24 @@ public interface WorkflowBusiness {
         return Map.of();
     }
 
+    /** 仅用于条件编辑和展示。明细键为“集合.字段”，不改变表达式类型、比较方式或提交值。 */
+    default Map<String, FieldHint> fieldHints() {
+        return Map.of();
+    }
+
+    enum InputKind {
+        ENUM, BOOLEAN, DATE, REFERENCE
+    }
+
+    record FieldOption(String value, String label, boolean disabled) {
+    }
+
+    record FieldHint(InputKind kind, List<FieldOption> options) {
+        public FieldHint {
+            options = List.copyOf(options);
+        }
+    }
+
     /** 审批前锁定业务主单，并校验仍绑定指定流程轮次。锁顺序固定为主单、实例。 */
     void lock(Long businessId, Long instanceId);
 

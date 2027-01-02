@@ -69,10 +69,7 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
                 }
                 changes.add(step(entity, null, "CREATE_TABLE", null, name, "创建表 " + name + "（" + entity.name() + "）"));
             } else {
-                if (old.fields().stream().anyMatch(original -> entity.fields().stream().anyMatch(field -> field.id().equals(original.id()) && !field.column().equals(original.column())))) {
-                    checkConsumers(installed, table(installed, old));
-                }
-                upgrade(name, old, entity, changes);
+                upgrade(installed, name, old, entity, changes);
                 if (isHead(entity) && installed.workflowEnabled() != next.workflowEnabled()) {
                     changes.add(step(entity, null, "APPROVAL", statusDescription(installed), statusDescription(next), (next.workflowEnabled() ? "启用" : "关闭") + "提交审批 " + name));
                 }
@@ -126,7 +123,19 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
         }
     }
 
-    private void upgrade(String name, Section old, Section entity, List<Step> changes) {
+    /** 扩容执行 ALTER COLUMN TYPE。只核对实际引用这些列的依赖，其他列上的视图、触发器和策略不影响扩容。 */
+    private boolean hasTypeDependency(String name, List<String> columns) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_depend dependency
+                JOIN pg_catalog.pg_attribute attribute
+                    ON attribute.attrelid=dependency.refobjid AND attribute.attnum=dependency.refobjsubid
+                WHERE dependency.refclassid='pg_class'::regclass AND dependency.refobjid=pg_catalog.to_regclass(?)
+                    AND dependency.classid IN ('pg_rewrite'::regclass,'pg_trigger'::regclass,'pg_policy'::regclass)
+                    AND NOT attribute.attisdropped AND attribute.attname::text=ANY(?::text[]))
+            """, Boolean.class, name, new SqlArrayValue("text", columns.toArray())));
+    }
+
+    private void upgrade(BillDefinitionForm installed, String name, Section old, Section entity, List<Step> changes) {
         if (!old.key().equals(entity.key())) {
             throw conflict("不能更改已安装实体的业务键：" + old.name());
         }
@@ -136,6 +145,8 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
         Map<String, Field> previous = new HashMap<>();
         old.fields().forEach(field -> previous.put(field.id(), field));
         Set<String> occupied = old.fields().stream().map(Field::column).collect(Collectors.toSet());
+        boolean renameColumn = false;
+        List<String> widened = new ArrayList<>();
         for (Field field : entity.fields()) {
             String path = name + "." + column(field);
             Field original = previous.remove(field.id());
@@ -159,6 +170,7 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
                     if (occupied.contains(field.column())) {
                         throw conflict("目标列名已被占用：" + path);
                     }
+                    renameColumn = true;
                     changes.add(step(entity, field, "RENAME_COLUMN", original.column(), field.column(), "更名字段 " + original.column() + " 为 " + path));
                 }
                 if (original.options() != null && !original.options().isEmpty()) {
@@ -171,6 +183,7 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
                     if (!wider(original, field)) {
                         throw conflict("不能缩短文本或减少金额整数位、小数位：" + original.name());
                     }
+                    widened.add(original.column());
                     changes.add(step(entity, field, "WIDEN", type(original), type(field), "扩大字段容量 " + path + " 至 " + type(field)));
                 }
                 if (!original.name().equals(field.name())) {
@@ -183,6 +196,14 @@ record BillSchemaChanges(JdbcTemplate jdbc, BillTableSchema schema) {
         }
         if (!previous.isEmpty()) {
             throw conflict("普通发布不允许删除已有列或更换字段标识：" + entity.name());
+        }
+        if (renameColumn && old.tableName().equals(entity.tableName())) {
+            checkConsumers(installed, name);
+        }
+        // 同时改名和扩容时也须按原表、原列核对类型依赖。更名检查不涵盖行级安全策略。
+        var originalName = table(installed, old);
+        if (!widened.isEmpty() && hasTypeDependency(originalName, widened)) {
+            throw conflict("扩容字段被视图、规则、触发器或行级安全策略引用，请先处理后再扩容：" + originalName);
         }
     }
 

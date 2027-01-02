@@ -14,6 +14,7 @@ import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.appsolution.converter.SolutionCandidateConverter;
@@ -24,6 +25,7 @@ import sm.domain.sys.development.appsolution.model.form.SolutionCandidateInstall
 import sm.domain.sys.development.appsolution.model.form.SolutionDiscardForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionIdForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionPageForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionPlanForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionReviewForm;
 import sm.domain.sys.development.appsolution.model.vo.SolutionDirectoryPlanVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionPlanVO;
@@ -64,6 +66,7 @@ class SolutionCandidatePostgresTests {
     private final SolutionPlanner planner = mock(SolutionPlanner.class);
     private final WorkflowInstallation workflow = mock(WorkflowInstallation.class);
     private SolutionLedger ledger;
+    private SolutionCandidateMapper mapper;
     private SolutionCandidateService service;
     private SolutionInstallService installer;
 
@@ -73,7 +76,7 @@ class SolutionCandidatePostgresTests {
         when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
         var session = db.session();
         GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
-        var mapper = session.getMapper(SolutionCandidateMapper.class);
+        mapper = session.getMapper(SolutionCandidateMapper.class);
         var user = mock(CurrentUserContext.class);
         when(user.getUserId()).thenReturn(1L);
         var reviewer = new SolutionReviewer(archive, planner, json);
@@ -82,12 +85,16 @@ class SolutionCandidatePostgresTests {
         beans.registerSingleton("workflow", workflow);
         ledger = spy(new SolutionLedger(db.jdbc, user, json));
         var installation = new SolutionInstallTxService(ledger, planner, mock(BillDelivery.class), mock(ConversionDelivery.class), mapper, reviewer, beans.getBeanProvider(WorkflowInstallation.class), user, mock(DirectoryWriter.class), mock(DirectoryLedger.class), mock(ReportDelivery.class));
-        var proxy = new ProxyFactory(installation);
-        proxy.addAdvice(new TransactionInterceptor(db.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
-        installer = new SolutionInstallService(archive, mapper, reviewer, (SolutionInstallTxService) proxy.getProxy());
+        installer = new SolutionInstallService(archive, mapper, reviewer, transactional(SolutionInstallTxService.class, installation));
         service = new SolutionCandidateService(mapper, Mappers.getMapper(SolutionCandidateConverter.class), tx, reviewer);
         when(workflow.install(any(), any())).thenReturn(List.of(new WorkflowInstallation.Installed("approval", 1, "a".repeat(64), List.of("启用差旅审批 V1"))));
         evidence("第一次任职", List.of());
+    }
+
+    private <T> T transactional(Class<T> type, T target) {
+        var proxy = new ProxyFactory(target);
+        proxy.addAdvice(new TransactionInterceptor(db.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
+        return type.cast(proxy.getProxy());
     }
 
     private void evidence(String evidence, List<String> issues) {
@@ -97,7 +104,7 @@ class SolutionCandidatePostgresTests {
     private void evidence(String evidence, List<String> issues, SolutionDirectoryPlanVO directory) {
         var step = new SolutionStepVO("FLOW", "approval", "出差审批", "CREATE", 1, 0, 1, List.of(), null);
         var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of(), directory);
-        var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of());
+        var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of());
         var assessment = new Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), issues, evidence, List.of(new WorkflowInstallation.Plan("approval", "出差审批", flow.business(), "{}", 0, 1, "{}")));
         when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null, List.of(), null), assessment));
     }
@@ -124,6 +131,40 @@ class SolutionCandidatePostgresTests {
 
     private int count() {
         return db.jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_candidate", Integer.class);
+    }
+
+    @Test
+    void preflightAndCandidateQueriesStartTransactionsForBackfillValidation() {
+        // 不在外围测试事务中调用，确保预检自身能够读取历史行并锁定被引用资料。
+        var form = create();
+        var saved = db.transaction.execute(status -> service.saveCandidate(form));
+        try {
+            var review = planner.review(archive.read(form.content()), SETTINGS);
+            doAnswer(invocation -> {
+                requireBackfillTransaction();
+                return review;
+            }).when(planner).review(any(), any());
+            when(planner.plan(any())).thenAnswer(invocation -> {
+                requireBackfillTransaction();
+                return review.plan();
+            });
+            var planning = new AppSolutionTxService(null, null, ledger, planner, null, null, null, archive, null, null, json, null);
+            var solutions = new AppSolutionService(null, null, ledger, null, null, null, transactional(AppSolutionTxService.class, planning), json, archive, null, null);
+            var reviewer = new SolutionReviewer(archive, planner, json);
+            var candidate = new SolutionCandidateTxService(mapper, reviewer, null, json);
+            var candidates = new SolutionCandidateService(mapper, Mappers.getMapper(SolutionCandidateConverter.class),
+                    transactional(SolutionCandidateTxService.class, candidate), reviewer);
+            assertThat(solutions.plan(new SolutionPlanForm(form.content()))).isEqualTo(review.plan().view());
+            assertThat(candidates.previewCandidate(form).reviewId()).isEmpty();
+            assertThat(candidates.candidateDetail(new SolutionIdForm(saved.candidate().id())).reviewId()).isEqualTo(saved.reviewId());
+        } finally {
+            clear(saved);
+        }
+    }
+
+    private static void requireBackfillTransaction() {
+        assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+        assertThat(TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isFalse();
     }
 
     @Test

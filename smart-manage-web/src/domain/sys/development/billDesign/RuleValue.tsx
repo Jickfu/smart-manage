@@ -45,13 +45,20 @@ export function RuleValue({
       <Select
         allowClear
         aria-label="选项值"
+        showSearch={isEnum(field) ? { optionFilterProp: ['label', 'value'] } : true}
+        popupMatchSelectWidth={280}
         mode={multiple ? (isEnum(field) ? 'multiple' : 'tags') : undefined}
         tokenSeparators={multiple ? [',', '，'] : undefined}
         placeholder={isEnum(field) ? '选择枚举值' : '输入资料 ID 后回车'}
         value={value ?? undefined}
         options={field.options
           ?.filter((item) => !!item.value)
-          .map((item) => ({ ...item, disabled: !!item.disabled }))}
+          .map((item) => ({
+            value: item.value,
+            label: (item.label || item.value) + (item.disabled ? '（已停用）' : ''),
+            disabled: !!item.disabled,
+          }))}
+        optionRender={({ label, value }) => (isEnum(field) ? label + ' · ' + value : label)}
         onChange={(next) => onChange(next ?? null)}
       />
     );

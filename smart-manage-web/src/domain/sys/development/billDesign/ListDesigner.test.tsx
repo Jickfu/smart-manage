@@ -15,7 +15,15 @@ import {
 import { listRowKey, previewRows } from '../billRuntime/listPreview';
 import { sample } from '../billRuntime/billSample';
 import type { BillDefinition } from '../billRuntime/types';
-import { addListField, changeRegion, listOutline, trail } from './listDesignModel';
+import { edit, openDraft, step } from './history';
+import {
+  addListField,
+  addListFields,
+  changeRegion,
+  listOutline,
+  reorderRegion,
+  trail,
+} from './listDesignModel';
 import ListDesigner from './ListDesigner';
 import { deleteUnbound } from './model';
 
@@ -140,12 +148,65 @@ it('仅作为分页来源的分录也必须先解除依赖才能删除', () => {
   expect(typeof deleteUnbound(definition, 'entry')).toBe('object');
 });
 
-it('在真实列表设计器点击未上屏字段添加列，复用列表框架，移除后字段仍可用且不保存个人设置', async () => {
+async function mountDesigner(initial: BillDefinition) {
   installJsdomBrowserStubs();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient();
+
+  let editor = openDraft({ definition: initial });
+  function Scene() {
+    const [model, setModel] = useState(initial);
+    return (
+      <ListDesigner
+        definition={model}
+        catalog={{ plugins: [], apps: [] }}
+        onChange={(next) => {
+          editor = edit(editor, { definition: next, selected: editor.selected });
+          setModel(next);
+        }}
+        onSettings={vi.fn()}
+      />
+    );
+  }
+  await act(async () =>
+    root.render(
+      <ConfigProvider
+        theme={{ zeroRuntime: true, token: { motion: false } }}
+        button={{ autoInsertSpace: false }}
+      >
+        <QueryClientProvider client={client}>
+          <App>
+            <Scene />
+          </App>
+        </QueryClientProvider>
+      </ConfigProvider>,
+    ),
+  );
+
+  const button = (name: string) =>
+    Array.from(host.querySelectorAll('button')).find((item) => item.textContent === name)!;
+  const search = async (value: string) =>
+    act(async () => {
+      const input = host.querySelector<HTMLInputElement>('.sm-bd-search input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  return {
+    host,
+    button,
+    search,
+    current: () => editor,
+    dispose: () => {
+      act(() => root.unmount());
+      host.remove();
+      client.clear();
+    },
+  };
+}
+
+it('在真实列表设计器点击未上屏字段添加列，复用列表框架，移除后字段仍可用且不保存个人设置', async () => {
   const write = vi.spyOn(Storage.prototype, 'setItem');
   const initial = structuredClone(definition);
   initial.entities[0]!.fields.push({
@@ -160,74 +221,132 @@ it('在真实列表设计器点击未上屏字段添加列，复用列表框架�
       properties: [{ id: 'field:budget', name: '预算', type: 'DECIMAL' }],
     },
   });
-  let updated = initial;
-  function Scene() {
-    const [model, setModel] = useState<BillDefinition>({
-      ...initial,
-      listView: {
-        ...view,
-        columns: [...view.columns, { path: 'guests', id: 'people', format: 'tags' }],
-      },
-    });
-    return (
-      <ListDesigner
-        definition={model}
-        catalog={{ plugins: [], apps: [] }}
-        onChange={(next) => {
-          updated = next;
-          setModel(next);
-        }}
-        onSettings={vi.fn()}
-      />
-    );
-  }
+
+  initial.listView = {
+    ...view,
+    columns: [...view.columns, { path: 'guests', id: 'people', format: 'tags' }],
+  };
+  const { host, button, search, current, dispose } = await mountDesigner(initial);
   try {
-    await act(async () =>
-      root.render(
-        <ConfigProvider
-          theme={{ zeroRuntime: true, token: { motion: false } }}
-          button={{ autoInsertSpace: false }}
-        >
-          <QueryClientProvider client={client}>
-            <App>
-              <Scene />
-            </App>
-          </QueryClientProvider>
-        </ConfigProvider>,
-      ),
-    );
     const original = host.querySelector<HTMLElement>('.sm-bd-list-source[title^="出差类型"]');
     expect(original).not.toBeNull();
     await act(async () => original!.click());
-    expect(updated.listView?.columns.at(-1)?.path).toBe('type');
+    expect(current().definition.listView?.columns.at(-1)?.path).toBe('type');
     expect(host.querySelector('.sm-list-page')?.textContent).toContain('国内');
     expect(host.querySelector('.sm-list-page')?.textContent).toContain('001 · 示例同行人员');
     expect(host.querySelector('[aria-label="列设置"]')).toBeNull();
-    const remove = Array.from(host.querySelectorAll('button')).find(
-      (button) => button.textContent === '移除',
+    await act(async () => button('移除').click());
+    expect(current().definition.listView?.columns.some((column) => column.path === 'type')).toBe(
+      false,
     );
-    await act(async () => remove!.click());
-    expect(updated.listView?.columns.some((column) => column.path === 'type')).toBe(false);
     expect(host.querySelector('.sm-bd-list-source[title^="出差类型"]')).not.toBeNull();
-    await act(async () => {
-      const input = host.querySelector<HTMLInputElement>('.sm-bd-search input')!;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-        input,
-        '预算',
-      );
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await search('预算');
     const property = host.querySelector<HTMLElement>(
       '.sm-bd-list-source[title^="关联项目 · 预算"]',
     );
     expect(property?.textContent).toContain('小数');
     await act(async () => property!.click());
-    expect(updated.listView?.columns.at(-1)?.path).toBe('project.field:budget');
+    expect(current().definition.listView?.columns.at(-1)?.path).toBe('project.field:budget');
     expect(host.querySelector('.sm-list-page')?.textContent).toContain('关联项目 · 预算');
     expect(write).not.toHaveBeenCalled();
   } finally {
-    act(() => root.unmount());
-    host.remove();
-    client.clear();
+    dispose();
   }
+});
+
+it('批量添加跨搜索保留勾选，按树序加入独立的引用属性与分录，整组仅产生一次撤销', async () => {
+  const { host, button, search, current, dispose } = await mountDesigner(definition);
+  const clickSource = async (title: string) =>
+    act(async () => {
+      host.querySelector<HTMLElement>('.sm-bd-list-source[title^="' + title + ' ·"]')!.click();
+    });
+  try {
+    await act(async () => button('批量添加').click());
+    await clickSource('出差事由');
+    expect(button('添加所选（0）').disabled).toBe(true);
+    await clickSource('预计费用 · 金额');
+    await search('编码');
+    await clickSource('申请人编码');
+    expect(current().past).toHaveLength(0);
+    await act(async () => button('添加所选（2）').click());
+    expect(
+      current()
+        .definition.listView?.columns.slice(-2)
+        .map((column) => column.path),
+    ).toEqual(['applicant.number', 'money']);
+    expect(current().past).toHaveLength(1);
+    expect(step(current(), true).definition).toBe(definition);
+    expect(host.querySelector('.sm-bd-property-head')?.textContent).toContain('6 / 6');
+    await act(async () => button('前移').click());
+    expect(current().definition.listView?.columns.at(-2)?.path).toBe('money');
+    expect(host.querySelector('.sm-bd-property-head')?.textContent).toContain('5 / 6');
+  } finally {
+    dispose();
+  }
+});
+
+it('勾选实体仅选搜索命中的可用字段，切换投放区域清除原勾选并保留检索', async () => {
+  const { host, button, search, current, dispose } = await mountDesigner(definition);
+  const selectGroup = async (title: string) =>
+    act(async () => {
+      const group = Array.from(
+        host.querySelectorAll<HTMLElement>('.sm-bd-list-entities [role="treeitem"] span'),
+      ).find((item) => item.textContent === title);
+      group!.click();
+    });
+  try {
+    await search('编码');
+    await act(async () => button('批量添加').click());
+    await selectGroup('单据头');
+    // 编码本身已在列表中，只会选中两个引用的编码属性。
+    expect(button('添加所选（2）').disabled).toBe(false);
+    await act(async () => button('快捷搜索').click());
+    expect(host.querySelector<HTMLInputElement>('[aria-label="搜索实体字段"]')?.value).toBe('编码');
+    await selectGroup('单据头');
+    expect(button('添加所选（0）').disabled).toBe(true);
+    await search('');
+    await selectGroup('预计费用');
+    await act(async () => button('添加所选（1）').click());
+    expect(current().definition.listView?.quick).toEqual(['sys:number', 'desc']);
+    expect(current().definition.listView?.columns).toEqual(view.columns);
+    expect(current().past).toHaveLength(1);
+  } finally {
+    dispose();
+  }
+});
+
+it('批量查询沿用区域限制，跨区重复、属性、非文本和超限均不提交部分变更', () => {
+  const fields = (...paths: string[]) => paths.map((path) => sources.get(path)!);
+  expect(addListFields(view, fields('subject', 'money'), 'quick')).toContain('文本');
+  expect(addListFields(view, fields('money', 'applicant.name'), 'common')).toContain('引用字段');
+  expect(
+    addListFields({ ...view, advanced: ['desc'] }, fields('money', 'desc'), 'common'),
+  ).toContain('方案查询');
+  const full = { ...view, common: Array.from({ length: 99 }, (_, index) => 'field' + index) };
+  expect(addListFields(full, fields('money', 'type'), 'common')).toContain('100');
+  expect(full.common).toHaveLength(99);
+  expect(view.quick).toEqual(['sys:number']);
+  expect(view.common).toEqual([]);
+});
+
+it('大纲可跨多列拖动，保留列属性与默认排序，原位和越区放置均不修改定义', () => {
+  const start = {
+    ...view,
+    sortId: 'number',
+    sortOrder: 'ASC' as const,
+    common: ['subject', 'money', 'type'],
+  };
+  const last = reorderRegion(start, 'col:number', 'col:field-subject', false);
+  expect(last?.columns.at(-1)).toEqual(view.columns[0]);
+  expect(last?.sortId).toBe('number');
+  expect(reorderRegion(last!, 'col:number', 'col:bizDate', true)).toEqual(start);
+  expect(reorderRegion(start, 'common:type', 'common:subject', true)?.common).toEqual([
+    'type',
+    'subject',
+    'money',
+  ]);
+  expect(reorderRegion(start, 'common:type', 'common:money', false)).toBeUndefined();
+  expect(reorderRegion(start, 'col:number', 'col:number', true)).toBeUndefined();
+  expect(reorderRegion(start, 'col:number', 'common:subject', true)).toBeUndefined();
+  expect(reorderRegion(start, 'col:number', 'table', true)).toBeUndefined();
 });

@@ -94,7 +94,8 @@ class SolutionWorkflowTests {
 
     @Test
     void cannotReplaceTheArchiveOrExpandAnUnspecifiedScopeWhenSavingMappings() {
-        var service = new SolutionCandidateService(null, null, null, new SolutionReviewer(archive, planner, json));
+        var reviewer = new SolutionReviewer(archive, planner, json);
+        var service = new SolutionCandidateService(null, null, new SolutionCandidateTxService(null, reviewer, null, json), reviewer);
         String content = Base64.getEncoder().encodeToString(zip());
         var settings = new Settings(List.of(), List.of(), List.of(), List.of());
         assertThat(assertThrows(BizException.class, () -> service.saveCandidate(new SolutionReviewForm(1L, 1, content, settings))).getMsg()).contains("已有候选");
@@ -121,7 +122,7 @@ class SolutionWorkflowTests {
         var candidate = new WorkflowDelivery.Candidate(business, 8, Map.of(), Set.of());
         var source = new WorkflowReview.Source("approval", "出差审批", 2, "{}", null);
         var settings = new Settings(List.of(new Mapping("ROLE", "BIZ_AUDITOR", 7001L)), List.of(), List.of(), List.of());
-        var flow = new WorkflowReview.Flow("approval", KEY, false, "{}", List.of(), Map.of(), Map.of(), List.of("现场审核岗"), Map.of(), Map.of());
+        var flow = new WorkflowReview.Flow("approval", KEY, false, "{}", List.of(), Map.of(), Map.of(), List.of("现场审核岗"), Map.of(), Map.of(), Map.of());
         var assessed = new WorkflowReview.Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), "revision", List.of(new WorkflowInstallation.Plan("approval", "出差审批", KEY, "{}", 0, 1, "{}")));
         when(review.assess(List.of(source), Map.of(KEY, candidate), settings, Set.of(), Set.of())).thenReturn(assessed);
         var result = planner.review(archive.parse(zip()), settings);

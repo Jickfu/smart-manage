@@ -30,7 +30,8 @@ import {
 } from './billValues';
 import { BillEventContext } from './billEventContext';
 import { useBillCommands } from './useBillCommands';
-import { commandLabel, commandsAt } from './commandButtons';
+import { commandLabel } from './commandButtons';
+import { editCommands } from './commandModel';
 import { useBillFormHandlers } from './useBillFormHandlers';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
 import { allowsRowAction } from './rowActions';
@@ -272,10 +273,10 @@ function BillEditor(
       mutation.isPending,
     (event, operation) => formPlugins.notify({ event: 'form.' + event, operation }),
   );
-  const buttons = commandsAt(definition, 'edit');
-  const save = buttons.find((item) => item.operation === 'save');
-  const submit = buttons.find((item) => item.operation === 'submit');
-  const validate = buttons.find((item) => item.operation === 'validate');
+  const buttons = editCommands(definition);
+  const save = buttons.find((item) => item.operation === 'save')?.command;
+  const submit = buttons.find((item) => item.operation === 'submit')?.command;
+  const validate = buttons.find((item) => item.operation === 'validate')?.command;
   if (savedWithoutDetail) return null;
   return (
     <>
@@ -309,26 +310,21 @@ function BillEditor(
                     }
                   : undefined
               }
-              headerActions={[
-                ...(!save ? [{ builtin: 'save' as const }] : []),
-                ...(!save && !submit ? [{ builtin: 'submit' as const }] : []),
-                ...buttons.flatMap((item): PageAction<'save' | 'submit' | 'validate'>[] => {
-                  if (item.operation === 'save' && !submit)
-                    return [{ builtin: 'save' }, { builtin: 'submit' }];
-                  if (
-                    item.operation === 'save' ||
-                    item.operation === 'submit' ||
-                    item.operation === 'validate'
-                  )
-                    return [{ builtin: item.operation }];
+              headerActions={buttons.flatMap(
+                (item): PageAction<'save' | 'submit' | 'validate' | 'exit'>[] => {
+                  // 联查和审批历史只在运行时提供，保持在业务按钮之后、退出之前。
+                  if (item.operation === 'exit')
+                    return [
+                      ...conversion.actions,
+                      ...(history.available ? history.actions : []),
+                      { builtin: 'exit' },
+                    ];
+                  if (item.operation !== 'custom') return [{ builtin: item.operation }];
                   const action =
-                    canRead && editable ? commands.action(item, source.detail) : undefined;
+                    canRead && editable ? commands.action(item.command, source.detail) : undefined;
                   return action ? [action] : [];
-                }),
-                ...conversion.actions,
-                ...(history.available ? history.actions : []),
-                { builtin: 'exit' },
-              ]}
+                },
+              )}
               dirtyRevision={attachments.dirtyRevision}
               transformValues={attachments.withValues}
               sections={[

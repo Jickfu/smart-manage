@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,8 +34,8 @@ public class BillDeliveryService implements BillDelivery {
     private final BillEvolutionStore store;
 
     @Override
-    public List<Revision> history(String objectKey) {
-        return store.history(objectKey);
+    public void visitHistory(Set<String> objectKeys, BiConsumer<String, Revision> visitor) {
+        store.visitHistory(objectKeys, visitor);
     }
 
     @Override
@@ -164,7 +165,7 @@ public class BillDeliveryService implements BillDelivery {
         if (entity != null) {
             check(store.draft(entity.getId()).isEmpty(), "对象有本地未发布的回填方案：" + key);
             check(publication.installed().equals(codec.read(entity.getDraft())), "对象有本地未发布修改，请先处理草稿：" + key);
-            catalog.checkInstalled(publication.installed(), publication.appId(), entity.getFeatureId());
+            catalog.checkFeature(publication.installed(), publication.appId(), entity.getFeatureId());
         }
         return publication;
     }

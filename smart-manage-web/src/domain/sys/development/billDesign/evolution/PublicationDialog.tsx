@@ -84,7 +84,8 @@ export default function PublicationDialog(props: Props) {
       })
       .catch(() => null);
     if (!receipt) {
-      if (isDeliveryRejected(reason)) {
+      // 首次请求仍可能持有发布锁。原号重试遇到锁冲突或撤权，须继续核对首次执行的回执。
+      if (!uncertain && isDeliveryRejected(reason)) {
         setUncertain(undefined);
         setFailure({ status: 'REJECTED', message: reason.message });
       } else setUncertain(request);

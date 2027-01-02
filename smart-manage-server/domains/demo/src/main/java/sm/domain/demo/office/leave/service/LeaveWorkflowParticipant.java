@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import sm.domain.demo.office.leave.constant.LeavePermission;
 import sm.domain.demo.office.leave.mapper.LeaveMapper;
 import sm.domain.demo.office.leave.model.entity.LeaveEntity;
+import sm.domain.sys.development.billdesign.contract.CodeBillChoices;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.bill.StandardBillStatus;
 import sm.system.bill.StandardBillStatusAction;
@@ -26,6 +27,8 @@ import sm.system.workflow.WorkflowBusiness;
 @RequiredArgsConstructor
 public class LeaveWorkflowParticipant implements WorkflowBusiness {
     private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
+    private static final FieldHint LEAVE_TYPE = new FieldHint(InputKind.ENUM, CodeBillChoices.forField(LeaveEntity.class, "leaveType").stream()
+            .map(choice -> new FieldOption(choice.value(), choice.label(), choice.disabled())).toList());
     private final LeaveMapper mapper;
     private final LeaveDataScope dataScope;
     @Override
@@ -67,6 +70,11 @@ public class LeaveWorkflowParticipant implements WorkflowBusiness {
     @Override
     public Map<String, String> conditionLabels() {
         return Map.of("days", "请假天数", "leaveType", "请假类型");
+    }
+
+    @Override
+    public Map<String, FieldHint> fieldHints() {
+        return Map.of("leaveType", LEAVE_TYPE);
     }
 
     @Override

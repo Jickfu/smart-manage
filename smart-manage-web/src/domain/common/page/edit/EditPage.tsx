@@ -13,7 +13,7 @@ import { useBeforeCloseGuard } from '../tab/useBeforeCloseGuard';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { EditSnapshot } from './useEditSnapshot';
 import { useEditCommandAccess } from './useEditCommandAccess';
-import type { EditPageSection } from './editPageSection';
+import { editSectionItem, type EditPageSection } from './editPageSection';
 import type {
   RefSelectorFooterContext,
   RefSelectorTreeProps,
@@ -412,17 +412,7 @@ const EditPage = ({
           <EditSectionCollapse
             activeKeys={activeCollapseKeys}
             onActiveKeysChange={setActiveCollapseKeys}
-            items={sections.map((section) => ({
-              key: section.key,
-              label: section.label,
-              collapsible: section.collapsible,
-              // 默认收起的分区仍须注册字段，保证校验与保存完整。
-              forceRender: section.defaultCollapsed,
-              notice: section.notice,
-              children: section.content(fieldsEditable),
-              extra: (expanded: boolean) =>
-                expanded ? section.extra?.(fieldsEditable) : undefined,
-            }))}
+            items={sections.map((section) => editSectionItem(section, fieldsEditable))}
           />
         </Form>
       </ConfigProvider>

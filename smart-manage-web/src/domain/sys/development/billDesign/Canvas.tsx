@@ -1,15 +1,16 @@
 import { useId, useState, type DragEvent, type MouseEvent, type KeyboardEvent } from 'react';
 import { Button, Form } from 'antd';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
+import { editSectionItem } from '@/domain/common/page/edit/editPageSection';
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { billAttachmentSections, billSections } from '../billRuntime/billSections';
 import { numberingExample } from '../billRuntime/numbering';
+import { BillCommandBar } from '../billRuntime/BillCommandBar';
+import { commandLabel } from '../billRuntime/commandButtons';
 import type { BillDefinition, BillControl } from '../billRuntime/types';
 import {
   attachmentArea,
   containers,
-  commandLabel,
-  formCommands,
   systemArea,
   toolbarArea,
   type DesignIndex,
@@ -143,15 +144,17 @@ export default function Canvas({
   const number = numberingExample(definition.numbering);
   return (
     <div className="sm-bd-canvas">
-      <div className="sm-edit-header" {...selectable(toolbarArea)}>
-        <div className="sm-edit-header-actions">
-          {formCommands(definition).map((key) => (
-            <Button type="primary" key={key} {...selectable(toolbarArea + ':' + key)}>
-              {commandLabel[key]}
-            </Button>
-          ))}
-        </div>
-      </div>
+      <BillCommandBar {...selectable(toolbarArea)}>
+        {Array.from(index.toolbar, ([id, item]) => (
+          <Button
+            type={item.operation === 'validate' ? 'default' : 'primary'}
+            key={id}
+            {...selectable(id)}
+          >
+            {commandLabel(item.command) ?? item.name}
+          </Button>
+        ))}
+      </BillCommandBar>
       <Form
         key={number}
         initialValues={{ number }}
@@ -175,8 +178,9 @@ export default function Canvas({
                   : section.key.startsWith('card-')
                     ? section.key.slice(5)
                     : definition.layout.id;
+            const item = editSectionItem(section, id !== attachmentArea);
             return {
-              key: section.key,
+              ...item,
               label: (
                 <span className="sm-bd-section-title" {...selectable(id)}>
                   {section.label}
@@ -184,9 +188,9 @@ export default function Canvas({
               ),
               children:
                 id === attachmentArea ? (
-                  <div {...selectable(id)}>{section.content(false)}</div>
+                  <div {...selectable(id)}>{item.children}</div>
                 ) : (
-                  section.content(true)
+                  item.children
                 ),
             };
           })}

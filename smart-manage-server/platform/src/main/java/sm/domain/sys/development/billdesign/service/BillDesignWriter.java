@@ -130,8 +130,6 @@ class BillDesignWriter {
         new BillRulePlan(model, functions);
         references.checkCategories(model, lock);
         var sources = definitions.checkReferences(model, candidates, lock);
-        // 物理表即使被运维误删，其他对象也不得借空出的名称取得其管理权。
-        catalog.checkOwnership(model, entity == null ? null : entity.getFeatureId());
         check(creatingApplication == null || !lock && entity == null, "仅新建应用的只读预检可使用候选目录");
         Long appId = null;
         if (creatingApplication == null) {
@@ -143,10 +141,12 @@ class BillDesignWriter {
         var publicationIssues = new ArrayList<String>();
         if (entity == null || entity.getPublishedVersion() == 0) {
             catalog.checkNew(model.objectKey(), appId);
+            catalog.checkOwnership(null, model, null, lock);
         } else {
             String previous = mapper.release(entity.getId(), entity.getPublishedVersion());
             check(previous != null, "已发布定义不存在，请核对发布记录");
             installed = codec.read(previous);
+            catalog.checkOwnership(installed, model, entity.getFeatureId(), lock);
             if (!installed.equals(model)) {
                 definitions.checkDisclosure(installed, model);
                 // 方案预检收集全部占用，正式发布持锁后重新核对。非审批单也可能存有正式附件。

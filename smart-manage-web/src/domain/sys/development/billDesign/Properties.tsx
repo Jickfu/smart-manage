@@ -11,7 +11,6 @@ import type { BillControl, BillField, BillEntity, BillDefinition } from '../bill
 import {
   attachmentArea,
   toolbarArea,
-  commandLabel,
   documentArea,
   systemArea,
   systemFields,
@@ -39,7 +38,7 @@ interface PropertyProps {
   change: (mutate: (next: BillDefinition) => void, merge?: string) => void;
   updateField: (patch: Partial<BillField>, merge?: string) => void;
   onFinishInput: () => void;
-  onActions: (tab: 'operations' | 'plugins') => void;
+  onActions: (tab: 'operations' | 'plugins' | 'commands') => void;
   requestChange?: (target: ChangeTarget) => void;
 }
 
@@ -85,14 +84,15 @@ export default function Properties({
     );
   const changeField = (patch: Partial<BillField>) => updateField(patch, mergeKey(patch, 'field.'));
   const toolbar = selected.startsWith(toolbarArea);
+  const button = index.toolbar.get(selected);
   const attachment = selected === attachmentArea && !!definition.attachments;
   const fixed =
     attachment || toolbar || selected === systemArea || selected.startsWith(systemArea + ':');
-  const fixedName = attachment
-    ? definition.attachments?.title || '附件'
-    : toolbar
-      ? (commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作栏')
-      : (systemFields(definition).find((item) => item.id === selected)?.name ?? '系统信息');
+  let fixedName = '系统信息';
+  if (attachment) fixedName = definition.attachments?.title || '附件';
+  else if (toolbar) fixedName = button?.name ?? '操作栏';
+  else if (fixed)
+    fixedName = systemFields(definition).find((item) => item.id === selected)?.name ?? fixedName;
   const tabs = [
     { key: 'properties', label: '属性' },
     ...(!fixed && (root || node.type !== 'Flex') ? [{ key: 'style', label: '样式' }] : []),
@@ -400,9 +400,12 @@ export default function Properties({
                 children: (
                   <>
                     <Property title="名称">{fixedName}</Property>
-                    {toolbar && fixedName !== '退出' ? (
+                    {toolbar && button?.operation !== 'exit' ? (
                       <Property title="操作">
-                        <Button type="link" onClick={() => onActions('operations')}>
+                        <Button
+                          type="link"
+                          onClick={() => onActions(button?.command ? 'commands' : 'operations')}
+                        >
                           配置操作
                         </Button>
                       </Property>

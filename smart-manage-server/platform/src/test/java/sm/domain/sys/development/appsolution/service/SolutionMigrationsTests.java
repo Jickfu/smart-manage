@@ -2,6 +2,8 @@ package sm.domain.sys.development.appsolution.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,7 +23,11 @@ import sm.system.security.context.CurrentUserContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SolutionMigrationsTests {
@@ -58,11 +64,21 @@ class SolutionMigrationsTests {
     @Test
     void archivesOnlyTheSourceDigestsAndDeclarationsAndNeverReplaysOnFirstInstall() {
         var delivery = mock(BillDelivery.class);
-        when(delivery.history(KEY)).thenReturn(List.of(
-                new BillDelivery.Revision(1, "历史表单", List.of()),
-                new BillDelivery.Revision(2, "调整出差类型", List.of(TYPE)),
-                new BillDelivery.Revision(3, BODY, List.of(CITY))));
-        var manifest = create(SolutionMigrations.history(delivery, List.of(BILL))).manifest();
+        String expense = "demo.office.expense";
+        var other = new BillDelivery.Snapshot(expense, "差旅报销", 1, "报销表单", Map.of(), false, 2);
+        var selected = Set.of(KEY, expense);
+        doAnswer(invocation -> {
+            BiConsumer<String, BillDelivery.Revision> visitor = invocation.getArgument(1);
+            visitor.accept(expense, new BillDelivery.Revision(1, other.definition(), List.of()));
+            visitor.accept(KEY, new BillDelivery.Revision(1, "历史表单", List.of()));
+            visitor.accept(KEY, new BillDelivery.Revision(2, "调整出差类型", List.of(TYPE)));
+            visitor.accept(KEY, new BillDelivery.Revision(3, BODY, List.of(CITY)));
+            return null;
+        }).when(delivery).visitHistory(eq(selected), any());
+        var paths = SolutionMigrations.history(delivery, List.of(BILL, other));
+        verify(delivery).visitHistory(eq(selected), any());
+        assertThat(paths.get(expense)).containsExactly(new Revision(1, SolutionArchive.hash(other.definition()), List.of()));
+        var manifest = create(Map.of(KEY, paths.get(KEY))).manifest();
         assertThat(manifest.formatVersion()).isEqualTo(5);
         assertThat(manifest.confirmationKey(manifest.members().getFirst())).isEqualTo(KEY);
         assertThat(json.writeValueAsString(manifest)).contains(FIRST, SECOND, THIRD).doesNotContain("历史表单", "调整出差类型");

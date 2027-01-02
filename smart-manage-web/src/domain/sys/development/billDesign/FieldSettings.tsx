@@ -23,11 +23,18 @@ function BasicCategory({
       value={value ?? undefined}
       onChange={onChange}
       loading={categories.isLoading}
-      showSearch={{ optionFilterProp: 'label' }}
+      popupMatchSelectWidth={320}
+      showSearch={{ optionFilterProp: ['label', 'value'] }}
       placeholder="选择资料分类"
       options={categories.data?.flatMap((domain) =>
         domain.children.map((category) => ({
-          label: domain.name + ' / ' + category.name + ' · ' + category.number,
+          label:
+            domain.name +
+            ' / ' +
+            category.name +
+            ' · ' +
+            category.number +
+            (category.enabled ? '' : '（已停用）'),
           value: category.number,
           disabled: !category.enabled,
         })),

@@ -5,8 +5,16 @@ import { isReference } from '../billRuntime/billValues';
 import { canSort, columnKey, grouped, labelOf, type ListSource } from '../billRuntime/listModel';
 import type { BillListColumn, BillListView } from '../billRuntime/listTypes';
 import type { BillDefinition } from '../billRuntime/types';
-import { aggregates, columnFormats, listSourceType, regionOf, regions } from './listDesignModel';
+import {
+  aggregates,
+  columnFormats,
+  listSourceType,
+  regionOf,
+  regionPosition,
+  regions,
+} from './listDesignModel';
 import PanelGroups from './PanelGroups';
+import Property from './Property';
 import { fieldTypes } from './model';
 
 interface Props {
@@ -18,12 +26,7 @@ interface Props {
   settings: (tab: 'listPlugins' | 'operations') => void;
 }
 function setting(label: string, control: ReactNode) {
-  return (
-    <div key={label} className="sm-bd-property">
-      <span>{label}</span>
-      <div>{control}</div>
-    </div>
-  );
+  return <Property title={label}>{control}</Property>;
 }
 function options(map: Record<string, string>) {
   return Object.entries(map).map(([value, label]) => ({ value, label }));
@@ -41,6 +44,7 @@ export default function ListProperties({
   const [tab, setTab] = useState('property');
   const column = view.columns.find((item) => columnKey(item) === selected);
   const region = regionOf(selected);
+  const { index, count } = regionPosition(view, selected);
   const path =
     column?.path ?? (selected.startsWith(region + ':') ? selected.slice(region.length + 1) : '');
   const source = sources.get(path);
@@ -349,7 +353,14 @@ export default function ListProperties({
         ]}
       />
       <div className="sm-bd-panel-body">
-        <div className="sm-bd-property-head">{summary}</div>
+        <div className="sm-bd-property-head">
+          {summary}
+          {index >= 0 && (
+            <span>
+              （{index + 1} / {count}）
+            </span>
+          )}
+        </div>
         {!view.columns.some((item) => !item.hidden && !item.fixed && !item.width) && (
           <div className="sm-bd-list-width-hint" role="alert">
             请保留一列可见、未固定的自动宽度列。

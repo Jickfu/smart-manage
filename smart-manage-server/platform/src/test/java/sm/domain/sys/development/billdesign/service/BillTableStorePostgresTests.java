@@ -82,6 +82,60 @@ class BillTableStorePostgresTests {
     }
 
     @Test
+    void wideningChecksOnlyDependentColumnsAtPreviewAndAgainBeforeInstallation() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long id = store.save(initial, ORG, USER, add(), false);
+            var target = definition(300, null);
+            var table = "public." + headTable;
+            var view = table + "_view";
+            database.jdbc.execute("CREATE VIEW " + view + " AS SELECT id, cnt FROM " + table);
+            assertEquals(1, store.plan(initial, target).size());
+            // 预检后新增对扩容列的引用。安装也须在执行 DDL 前拒绝，保留当前事务及数据。
+            var dependent = table + "_reason";
+            database.jdbc.execute("CREATE VIEW " + dependent + " AS SELECT id, \"order\" FROM " + table);
+            var failure = assertThrows(BizException.class, () -> store.plan(initial, target));
+            assertTrue(failure.getMsg().contains("扩容字段被视图"), failure::getMsg);
+            assertThrows(BizException.class, () -> store.install(initial, target));
+            assertEquals(COMMENT, database.jdbc.queryForObject("SELECT \"order\" FROM " + dependent + " WHERE id=?", String.class, id));
+
+            database.jdbc.execute("DROP VIEW " + dependent);
+            store.install(initial, target);
+            assertTrue(store.plan(target, target).isEmpty());
+            assertEquals(COMMENT, store.detail(target, ORG, USER, id).values().get("reason"));
+            assertEquals(0, database.jdbc.queryForObject("SELECT cnt FROM " + view + " WHERE id=?", Integer.class, id));
+        });
+    }
+
+    @Test
+    void wideningRejectsColumnTriggersAndPoliciesButLeavesUnrelatedDependenciesIntact() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            var target = definition(300, null);
+            var table = "public." + headTable;
+            var trigger = " ON " + table + " FOR EACH ROW EXECUTE FUNCTION pg_catalog.suppress_redundant_updates_trigger()";
+            database.jdbc.execute("CREATE TRIGGER check_cnt BEFORE UPDATE OF cnt" + trigger);
+            database.jdbc.execute("CREATE POLICY visible_cnt ON " + table + " USING (cnt >= 0)");
+            assertEquals(1, store.plan(initial, target).size());
+
+            database.jdbc.execute("CREATE TRIGGER check_reason BEFORE UPDATE OF \"order\"" + trigger);
+            var blocked = assertThrows(BizException.class, () -> store.plan(initial, target));
+            assertTrue(blocked.getMsg().contains("触发器"), blocked::getMsg);
+            database.jdbc.execute("DROP TRIGGER check_reason ON " + table);
+            assertEquals(1, store.plan(initial, target).size());
+
+            database.jdbc.execute("CREATE POLICY visible_reason ON " + table + " USING (\"order\" IS NOT NULL)");
+            var changed = assertThrows(BizException.class, () -> store.install(initial, target));
+            assertTrue(changed.getMsg().contains("行级安全策略"), changed::getMsg);
+            database.jdbc.execute("DROP POLICY visible_reason ON " + table);
+            store.install(initial, target);
+            assertTrue(store.plan(target, target).isEmpty());
+        });
+    }
+
+    @Test
     void upgradePreservesExistingValuesAndChecksKeys() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -303,6 +357,30 @@ class BillTableStorePostgresTests {
         } finally {
             database.jdbc.execute("DROP TABLE public." + entryTable + ", public." + headTable);
         }
+    }
+
+    @Test
+    void backfillLoadsOnlyEditableDocumentsAndResolvesBothScopesOncePerBatch() {
+        var model = scoped(new BillDataPolicy(null, List.of("read", "save")));
+        var lookups = new LinkedHashMap<String, Integer>();
+        UserDataScopeReader scopes = (user, org, resource, action) -> {
+            lookups.merge(action, 1, Integer::sum);
+            return new DataScope("READ".equals(action), true, Set.of(), user);
+        };
+        var scopedStore = new BillTableStore(database.jdbc, scopes, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long first = store.save(initial, ORG, USER, add(), false);
+            long second = store.save(initial, ORG, USER, add(), false);
+            long readOnly = store.save(initial, ORG, USER + 1, add(), false);
+            long otherOrg = store.save(initial, ORG + 1, USER, add(), false);
+            var expected = List.of(store.detail(initial, ORG, USER, first), store.detail(initial, ORG, USER, second));
+            var actual = scopedStore.backfillBatch(model, ORG, USER, List.of(second, readOnly, otherOrg, first));
+            assertEquals(expected, actual);
+            assertEquals(Map.of("READ", 1, "SAVE", 1), lookups);
+            assertTrue(store.backfillBatch(initial, ORG, USER, List.of(readOnly, otherOrg)).isEmpty());
+        });
     }
 
     @Test

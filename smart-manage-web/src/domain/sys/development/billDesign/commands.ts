@@ -1,17 +1,9 @@
 import { isCalculatedField } from '../billRuntime/billValues';
+import { commandNames } from '../billRuntime/commandModel';
 import type { BillButtonCommand, BillDefinition, BillField } from '../billRuntime/types';
 import { acceptsDraftValue } from './designOptions';
 import type { DesignCatalog } from './types';
 
-export const commandNames = {
-  save: '保存',
-  submit: '提交',
-  delete: '删除',
-  enable: '启用',
-  disable: '停用',
-  custom: '自定义操作',
-  validate: '校验表单',
-};
 export const iconLabels = {
   save: '保存',
   check: '确认',

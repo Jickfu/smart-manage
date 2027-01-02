@@ -11,18 +11,23 @@ export function ruleColumns(entities: BillEntity[]) {
       entity,
       value: field.id,
       label: entity.name + ' / ' + field.name + ' · ' + field.key,
+      path: entity.key + '.' + field.key,
     })),
   );
 }
 export type RuleColumn = ReturnType<typeof ruleColumns>[number];
 export function sourceFields(columns: RuleColumn[]) {
-  return columns.flatMap(({ field, label, value }) => [
-    { fieldId: value, property: undefined as string | undefined, field, value, label },
+  return columns.flatMap(({ field, label, value, path }) => [
+    { fieldId: value, property: undefined as string | undefined, field, value, label, path },
     ...(isMultiple(field) ? [] : referenceProperties(field)).map((item) => ({
       fieldId: value,
       property: item.id,
       value: value + '/' + item.id,
       label: label + ' / ' + item.name,
+      // 自定义属性的稳定标识允许连字符和数字开头，以字符串传入，保留原值并避免与运算符混淆。
+      path: item.id.startsWith('field:')
+        ? path + ".field('" + item.id.slice('field:'.length) + "')"
+        : path + '.' + item.id,
       field: {
         id: value,
         key: field.key,
@@ -53,20 +58,12 @@ export function bindRuleExpression(
   const parsed = parseExpression(text);
   if (!parsed.root) return { error: parsed.error };
   const sources = sourceFields(columns);
-  const aliases = new Map(
-    sources.map((item) => {
-      const owner = columns.find((column) => column.value === item.fieldId)!.entity;
-      return [
-        owner.key + '.' + item.field.key + (item.property ? '.' + item.property : ''),
-        item,
-      ] as const;
-    }),
-  );
+  const aliases = new Map(sources.map((item) => [item.path, item]));
   function bind(node: ExpressionNode, expected: string, depth: number): Expression {
     const { token, args } = node;
     const problem = (reason: string) => new Error('第 ' + node.position + ' 个字符，' + reason);
     if (depth > 6) throw problem('函数最多嵌套六层');
-    if (args) {
+    if (args && !token.endsWith('.field')) {
       const aggregate =
         token === 'sum'
           ? 'SUM'
@@ -76,9 +73,7 @@ export function bindRuleExpression(
               ? 'FIRST'
               : undefined;
       if (aggregate) {
-        const source = columns.find(
-          (item) => item.entity.key + '.' + item.field.key === args[0]?.token,
-        );
+        const source = columns.find((item) => item.path === args[0]?.token);
         if (
           args.length !== 1 ||
           args[0]?.args ||
@@ -119,7 +114,10 @@ export function bindRuleExpression(
       (expected === 'INTEGER' && /^-?\d+$/.test(token))
     )
       return { kind: 'LITERAL', literal: token };
-    const field = aliases.get(token);
+    // field('标识') 只匹配当前对象已公开的属性，和普通字段共用下方类型、所有者及行范围校验。
+    if (args && (args.length !== 1 || !args[0]?.token.startsWith("'")))
+      throw problem('引用属性需要一个用单引号包围的标识');
+    const field = aliases.get(args ? token + '(' + args[0]!.token + ')' : token);
     const owner = columns.find((item) => item.value === field?.fieldId)?.entity;
     if (!field || !owner || field.fieldId === target.field.id || field.field.type !== expected)
       throw problem('请填写有效的' + scalarLabel(expected) + '字段或固定值');

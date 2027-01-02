@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Flex, Form, Input, Typography } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
@@ -17,6 +17,7 @@ import {
 } from './types';
 import { formulaKeys } from './useFunctions';
 import { directFunctionKeys } from './expression';
+import { useExpressionInsertion } from './useExpressionInsertion';
 import FunctionPicker from './FunctionPicker';
 import { ExampleTable, ParameterTable } from './FormulaTables';
 
@@ -54,7 +55,6 @@ export default function FormulaEditor({ selection, functions, access, onClose }:
   const [draft, setDraft] = useState(() => initial(selection));
   const [dirty, setDirty] = useState(false);
   const [form] = Form.useForm();
-  const range = useRef({ start: draft.expression.length, end: draft.expression.length });
   const client = useQueryClient();
   const confirm = useOperationConfirm();
   const save = useCommandMutation({
@@ -84,12 +84,9 @@ export default function FormulaEditor({ selection, functions, access, onClose }:
       onConfirm: onClose,
     });
   }
-  function insert(text: string) {
-    const { start, end } = range.current;
-    const expression = draft.expression.slice(0, start) + text + draft.expression.slice(end);
-    update({ expression });
-    range.current = { start: start + text.length, end: start + text.length };
-  }
+  const { editor, insert } = useExpressionInsertion(draft.expression, (expression) =>
+    update({ expression }),
+  );
   const fields: EditField[] = [
     {
       type: 'text',
@@ -227,21 +224,11 @@ export default function FormulaEditor({ selection, functions, access, onClose }:
               )}
             </Flex>
             <Input.TextArea
+              {...editor}
               aria-label="表达式"
               disabled={locked}
-              value={draft.expression}
               placeholder="例如 multiplyRound.v1(amount, 0.95, 2)"
               rows={3}
-              maxLength={1024}
-              onSelect={(event) => {
-                const input = event.currentTarget;
-                range.current = { start: input.selectionStart, end: input.selectionEnd };
-              }}
-              onChange={(event) => {
-                const input = event.target;
-                range.current = { start: input.selectionStart, end: input.selectionEnd };
-                update({ expression: input.value });
-              }}
             />
             {editable && (
               <Typography.Text type="secondary">

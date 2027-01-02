@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { billObjectApi } from '../billObject/api';
 import { billObjectKeys } from '../billObject/queryKeys';
-import type { BillObjectSummary } from '../billObject/types';
+import type { BillObjectDetail, BillObjectSummary } from '../billObject/types';
 import { eligible } from './routes';
 import { designFor, type Design } from './ruleVersion';
 import type { RuleDetail } from './types';
@@ -19,8 +19,8 @@ function useObjectDetail(objects: BillObjectSummary[], role: 'source' | 'target'
 }
 
 interface Selection {
-  source?: BillObjectSummary;
-  target?: BillObjectSummary;
+  source?: BillObjectSummary | BillObjectDetail;
+  target?: BillObjectSummary | BillObjectDetail;
 }
 
 export function useRuleDesign(

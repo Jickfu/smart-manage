@@ -26,13 +26,31 @@ export function regionOf(key: string): ListRegion {
   return 'table';
 }
 
+/** 选择前提示和实际写入共用资格判定，查询区不能使用引用的展示属性。 */
+export function listFieldIssue(
+  view: BillListView,
+  { path, field, property }: ListSource,
+  region: ListRegion,
+) {
+  if (region === 'table') return;
+  if (property) return '查询请使用引用字段本身，引用属性可添加到列表列';
+  if (region === 'quick') {
+    if (field.type !== 'TEXT') return '快捷搜索支持编码及文本字段';
+    return;
+  }
+  const other = region === 'common' ? 'advanced' : 'common';
+  if (view[other].includes(path)) return '该字段已加入' + regions[other] + '，可先移除再添加';
+}
+
 export function addListField(
   view: BillListView,
   source: ListSource,
   region: ListRegion,
   before?: string,
 ) {
-  const { path, field, property } = source;
+  const issue = listFieldIssue(view, source, region);
+  if (issue) return issue;
+  const { path, field } = source;
   if (region === 'table') {
     const existing = view.columns.find((item) => item.path === path);
     if (existing) return { selected: columnKey(existing) };
@@ -52,28 +70,62 @@ export function addListField(
     columns.splice(index < 0 ? columns.length : index, 0, column);
     return { selected: columnKey(column), next: { ...view, columns } };
   }
-  if (property) return '查询请使用引用字段本身，引用属性可添加到列表列';
-  if (region === 'quick' && field.type !== 'TEXT') return '快捷搜索支持编码及文本字段';
   const selected = region + ':' + path;
   const items = view[region];
   if (items.includes(path)) return { selected };
   if (items.length >= 100) return '每个查询区最多可配置100项';
   const next = { ...view, [region]: [...items, path] };
-  if (region !== 'quick') {
-    const other = region === 'common' ? 'advanced' : 'common';
-    if (view[other].includes(path)) return '该字段已加入' + regions[other] + '，可先移除再添加';
-  }
   return { selected, next };
+}
+
+/** 整组校验通过后只交给设计器一次变更，超限时不保留前几项。 */
+export function addListFields(view: BillListView, sources: ListSource[], region: ListRegion) {
+  let next = view;
+  let selected = '';
+  for (const source of sources) {
+    const result = addListField(next, source, region);
+    if (typeof result === 'string') return result;
+    if (result.next) {
+      next = result.next;
+      selected = result.selected;
+    }
+  }
+  return selected ? { selected, next } : '请勾选要添加的字段';
+}
+
+export function regionPosition(view: BillListView, selected: string) {
+  const region = regionOf(selected);
+  if (region === 'table') {
+    return {
+      index: view.columns.findIndex((column) => columnKey(column) === selected),
+      count: view.columns.length,
+    };
+  }
+  return {
+    index: view[region].findIndex((path) => region + ':' + path === selected),
+    count: view[region].length,
+  };
+}
+
+/** 大纲仅支持同一区域内的相对移动。方向为零是删除命令，拖回原位必须忽略。 */
+export function reorderRegion(
+  view: BillListView,
+  selected: string,
+  anchor: string,
+  before: boolean,
+) {
+  if (regionOf(selected) !== regionOf(anchor)) return;
+  const from = regionPosition(view, selected).index;
+  const to = regionPosition(view, anchor).index;
+  if (from < 0 || to < 0 || from === to) return;
+  const offset = to - from + (before ? 0 : 1) - (from < to ? 1 : 0);
+  if (offset) return changeRegion(view, selected, offset);
 }
 
 export function changeRegion(view: BillListView, selected: string, direction: number) {
   const region = regionOf(selected);
-  const items =
-    region === 'table'
-      ? view.columns.map(columnKey)
-      : view[region].map((path) => region + ':' + path);
-  const index = items.indexOf(selected);
-  const canMove = index >= 0 && index + direction >= 0 && index + direction < items.length;
+  const { index, count } = regionPosition(view, selected);
+  const canMove = index >= 0 && index + direction >= 0 && index + direction < count;
   if (!canMove) return;
   const next = structuredClone(view);
   function update<Type>(values: Type[]) {

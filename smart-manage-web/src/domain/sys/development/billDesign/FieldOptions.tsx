@@ -8,9 +8,11 @@ import ReferenceFilter from './ReferenceFilter';
 import { canReceiveProperty, compatibleProperties, dependsOn } from './referenceModel';
 import PanelGroups from './PanelGroups';
 import Property from './Property';
+import FieldSelector from './FieldSelector';
 import { RuleValue } from './RuleValue';
 import { canDefaultFrom, fieldOptions, sameKind } from './designOptions';
 import FieldConditions from './FieldConditions';
+import { ruleColumns } from './ruleOptions';
 
 interface Props {
   field: BillField;
@@ -214,18 +216,14 @@ export default function FieldOptions({
       <>
         {!definition.masterData && numeric && owner.key === 'head' && (
           <Property title="分录合计">
-            <Select
+            <FieldSelector
               aria-label="分录合计"
               allowClear
               placeholder="不汇总"
               value={rules.sumFieldId}
-              options={definition.entities
-                .slice(1)
-                .flatMap((entity) =>
-                  entity.fields
-                    .filter((item) => item.type === field.type)
-                    .map((item) => ({ value: item.id, label: entity.name + ' / ' + item.name })),
-                )}
+              options={ruleColumns(definition.entities.slice(1)).filter(
+                (item) => item.field.type === field.type,
+              )}
               onChange={(sumFieldId) =>
                 patch({
                   sumFieldId,
@@ -258,11 +256,10 @@ export default function FieldOptions({
             {fromReference ? (
               <>
                 <Property title="引用字段">
-                  <Select
+                  <FieldSelector
                     aria-label="引用字段"
                     placeholder="选择单选引用"
                     notFoundContent="没有同一实体下类型匹配的单选引用"
-                    showSearch={{ optionFilterProp: 'label' }}
                     value={rules.defaultFieldId}
                     options={fieldOptions(
                       dependencies.filter((item) => compatibleProperties(field, item).length > 0),
@@ -273,11 +270,10 @@ export default function FieldOptions({
                   />
                 </Property>
                 <Property title="取值属性">
-                  <Select
+                  <FieldSelector
                     aria-label="取值属性"
                     placeholder="选择引用属性"
                     disabled={!rules.defaultFieldId}
-                    showSearch={{ optionFilterProp: 'label' }}
                     value={rules.referenceProperty}
                     options={compatibleProperties(
                       field,
@@ -289,7 +285,10 @@ export default function FieldOptions({
               </>
             ) : rules.defaultSource === 'FIELD' ? (
               <Property title="来源字段">
-                <Select
+                <FieldSelector
+                  aria-label="来源字段"
+                  placeholder="选择同行字段"
+                  notFoundContent="没有可用的同类型同行字段"
                   value={rules.defaultFieldId}
                   options={fieldOptions(dependencies.filter((item) => canDefaultFrom(field, item)))}
                   onChange={(defaultFieldId) => patch({ defaultFieldId })}
@@ -348,7 +347,8 @@ export default function FieldOptions({
             return (
               <div key={key}>
                 <Property title={label + '来源'}>
-                  <Select
+                  <FieldSelector
+                    aria-label={label + '来源'}
                     allowClear
                     placeholder="固定值"
                     value={rules[id]}

@@ -12,7 +12,8 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import AppModal from '@/domain/common/component/AppModal';
-import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
+import { downloadDesignFile } from '../delivery/designFile';
+import { DesignFileInput } from '../delivery/DesignFileInput';
 import { useWorkspaceGroup, type WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
 import { refreshAppQueries } from '@/domain/sys/base/app/appMutationKeys';
 import { publicationKeys } from './publicationKeys';
@@ -24,13 +25,12 @@ import { billDesignAccess } from './permissions';
 import { billDesignApi } from './api';
 import { billDesignKeys } from './queryKeys';
 import type { BillDesignDetail } from './types';
-import { dirty, edit, openDraft, savedEditor, step, type Editor } from './history';
+import { dirty, edit, openDraft, retainedFills, savedEditor, step, type Editor } from './history';
 import { checkInstalledReferences } from './referenceModel';
 import {
   checkBindings,
   decodePackage,
   encodePackage,
-  packageLimit,
   previewError,
   readableDefinition,
 } from './transfer';
@@ -319,17 +319,10 @@ export default function BillDesignPage(props: PageComponentProps) {
   }
   async function importFile(file: File) {
     if (!canEdit || !canRead) return;
-    if (file.size > packageLimit) {
-      feedback.warning('方案包不能超过 2 MB');
-      return;
-    }
     setOpening(true);
     try {
-      const imported = decodePackage(await file.text());
-      if (!imported) {
-        feedback.warning('方案包格式或布局绑定无效，请选择设计器导出的 JSON 文件');
-        return;
-      }
+      const imported = decodePackage(await file.text(), feedback.warning);
+      if (!imported) return;
       if (
         !catalog.data?.apps.some((app) =>
           imported.objectKey.startsWith(app.domain + '.' + app.app + '.'),
@@ -359,6 +352,8 @@ export default function BillDesignPage(props: PageComponentProps) {
         feedback.warning(referenceError);
         return;
       }
+      const fills = target && retainedFills(target, imported);
+      const removed = (target?.fills?.length ?? 0) - (fills?.length ?? 0);
       void confirm({
         type: 'warning',
         title: '导入“' + imported.name + '”？',
@@ -378,6 +373,8 @@ export default function BillDesignPage(props: PageComponentProps) {
               {existing ? '保存将替换已有同编码草稿。' : '保存后将创建新草稿。'}
               预检并发布后才会更新业务表。
             </p>
+            {removed > 0 && <p>保存后将清除 {removed} 项不再适用的存量回填配置。</p>}
+            {!!fills?.length && <p>将保留 {fills.length} 项本地存量回填配置，请在发布前核对。</p>}
             {missing && <p>发布前需处理以下配置。{missing}</p>}
             {changed && <strong>当前未保存的修改将丢失。</strong>}
           </div>
@@ -389,7 +386,7 @@ export default function BillDesignPage(props: PageComponentProps) {
             ...openDraft({
               definition: imported,
               installed: target?.installed,
-              fills: target?.fills,
+              fills,
             }),
             version: existing?.version,
             publishedVersion: existing?.publishedVersion,
@@ -475,10 +472,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       disabled: !canRead || !model,
       onClick: () => {
         if (model)
-          downloadBlob(
-            new Blob([encodePackage(model)], { type: 'application/json' }),
-            model.objectKey + '.json',
-          );
+          downloadDesignFile(encodePackage(model), model.objectKey + '.json', feedback.warning);
       },
     },
     {
@@ -648,17 +642,7 @@ export default function BillDesignPage(props: PageComponentProps) {
               ]}
             />
           </div>
-          <input
-            hidden
-            ref={fileRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) void importFile(file);
-            }}
-          />
+          <DesignFileInput ref={fileRef} label="方案包" onSelect={importFile} />
         </div>
       }
     >
@@ -673,6 +657,8 @@ export default function BillDesignPage(props: PageComponentProps) {
             !(event.ctrlKey || event.metaKey) ||
             event.altKey ||
             !(event.target instanceof HTMLElement) ||
+            // 弹框和下拉菜单通过 Portal 冒泡的快捷键不能修改底层设计历史。
+            !event.currentTarget.contains(event.target) ||
             event.target.closest('input, textarea, [contenteditable="true"]')
           )
             return;
@@ -846,7 +832,11 @@ export default function BillDesignPage(props: PageComponentProps) {
           footer={<Button onClick={() => setPreview(undefined)}>关闭</Button>}
         >
           <div className="sm-bd-preview">
-            <BillPreview definition={preview} initialMode={view === 'form' ? 'add' : view} />
+            <BillPreview
+              definition={preview}
+              initialMode={view === 'form' ? 'add' : view}
+              onExit={() => setPreview(undefined)}
+            />
           </div>
         </AppModal>
       )}

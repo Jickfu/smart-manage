@@ -7,14 +7,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import cn.dev33.satoken.stp.StpUtil;
-import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.BeforeAll;
-import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
-import sm.domain.sys.base.user.contract.OrganizationMemberReader;
-import sm.domain.sys.base.user.contract.UserReference;
-import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.demo.DemoSolutionFixture;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Action;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Choice;
@@ -25,44 +19,15 @@ import sm.domain.sys.development.appsolution.service.ApplicationReleaseService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
-import sm.infrastructure.persistence.FlywayMigrationConfig;
-import sm.system.workflow.WorkflowSubmission;
-import sm.test.BillConversionFixture;
-import sm.test.PostgresWriteFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.when;
 
 /** 标准差旅和带项目资料的样板共用申请人、实际明细和平台发布环境。 */
-abstract class TravelSolutionFixture extends BillConversionFixture {
+abstract class TravelSolutionFixture extends DemoSolutionFixture {
     static final String SOURCE = "demo.office.travel";
     static final String TARGET = "demo.office.expense";
-    final WorkflowSubmission workflow = mock(WorkflowSubmission.class);
-
-    @BeforeAll
-    static void migrate() {
-        var database = new PostgresWriteFixture().jdbc;
-        assertThat(database.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
-        var platform = Flyway.configure().dataSource(database.getDataSource()).locations("classpath:db/platform/migration")
-                .cleanDisabled(true).validateMigrationNaming(true).load();
-        try (var migration = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
-            migration.getBean(FlywayMigrationStrategy.class).migrate(platform);
-        }
-    }
-
-    @Override
-    protected void registerProviders() {
-        var users = mock(UserReferenceReader.class);
-        when(users.requireEnabled(1L)).thenReturn(new UserReference(1L, "TEST", "原申请人", "applicant", null, true));
-        var members = mock(OrganizationMemberReader.class);
-        when(members.availableOrgIds(1L)).thenReturn(List.of(1L));
-        context.registerBean(WorkflowSubmission.class, () -> workflow);
-        context.registerBean(UserReferenceReader.class, () -> users);
-        context.registerBean(OrganizationMemberReader.class, () -> members);
-    }
 
     /** 使用实际的发布目录和计划重新绑定转换两端，避免旧规则在单据独立换版后失效。 */
     ApplicationReleaseVO publishTravelBatch(BillDesignForm draft) {

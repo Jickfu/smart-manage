@@ -115,6 +115,10 @@
 
 .sm-edit-collapse-title__label {
   flex: none;
+  /* 标题优先于摘要，但不能越过标题栏留给操作按钮的边界。 */
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .sm-edit-collapse-title__summary {

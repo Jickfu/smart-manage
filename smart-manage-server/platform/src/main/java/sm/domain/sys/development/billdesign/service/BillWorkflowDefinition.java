@@ -68,6 +68,11 @@ class BillWorkflowDefinition implements WorkflowBusiness {
     }
 
     @Override
+    public Map<String, FieldHint> fieldHints() {
+        return fields.hints();
+    }
+
+    @Override
     public List<BusinessService> services() {
         return directory.obtain().getOrDefault(key(), List.of());
     }

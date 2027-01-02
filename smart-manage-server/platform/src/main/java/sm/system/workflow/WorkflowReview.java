@@ -102,7 +102,8 @@ public interface WorkflowReview {
             @Schema(description = "明细集合字段及类型") Map<String, Map<String, String>> collections,
             @Schema(description = "依赖和授权说明") List<String> details,
             @Schema(description = "启动条件字段名称") Map<String, String> conditionLabels,
-            @Schema(description = "明细集合及字段名称") Map<String, String> detailLabels) {
+            @Schema(description = "明细集合及字段名称") Map<String, String> detailLabels,
+            @Schema(description = "候选业务单据的条件输入控件及可选值") Map<String, WorkflowBusiness.FieldHint> fieldHints) {
     }
 
     @Schema(description = "目标环境引用核对项")

@@ -78,7 +78,7 @@ const reference: BillField = {
 };
 const budget: BillField = { id: 'budget', key: 'budget', name: '费用', type: 'DECIMAL' };
 
-async function mount(initial: BillField, installed = false) {
+async function mount(initial: BillField, installed = false, object = detail) {
   installJsdomBrowserStubs();
   const host = document.createElement('div');
   document.body.append(host);
@@ -94,7 +94,7 @@ async function mount(initial: BillField, installed = false) {
   ];
   client.setQueryData(['current-user-permissions', billObjectAccess.prefix], ['*']);
   client.setQueryData(billObjectKeys.lists(), catalog);
-  client.setQueryData(billObjectKeys.detail(project.objectKey, project.version), detail);
+  client.setQueryData(billObjectKeys.detail(project.objectKey, project.version), object);
   vi.spyOn(billObjectApi, 'list').mockResolvedValue(catalog);
   onTestFinished(() => {
     act(() => root.unmount());
@@ -134,14 +134,27 @@ async function mount(initial: BillField, installed = false) {
       </QueryClientProvider>,
     ),
   );
-  const choose = async (label: string, option: string) => {
+  const choose = async (label: string, option: string, query?: string) => {
     await act(async () => {
       host
         .querySelector('[aria-label="' + label + '"]')!
         .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
-    const item = document.querySelector<HTMLElement>('[title="' + option + '"]');
-    expect(item, option).not.toBeNull();
+    if (query) {
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          query,
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    // 多选已勾选项同时出现在标签和弹层，选项操作只点击浮层中的候选。
+    const item = [...document.querySelectorAll<HTMLElement>('[title="' + option + '"]')].find(
+      (candidate) => !host.contains(candidate),
+    );
+    expect(item, option).toBeDefined();
     await act(async () => item!.click());
   };
   return { host, choose, latest: () => updated };
@@ -173,7 +186,7 @@ it('从对象详情勾选名称与属性，用所选属性配置同行过滤', a
     objectRef: { objectKey: project.objectKey, version: project.version, properties: [] },
   });
   await choose('名称字段', '项目名称 · title');
-  await choose('引用属性', '预算 · 小数');
+  await choose('引用属性', '预算 · amount · 小数');
   expect(latest().objectRef?.nameFieldId).toBe('projectTitle');
   expect(latest().objectRef?.properties).toEqual([
     { id: 'field:budget', type: 'DECIMAL', name: '预算' },
@@ -186,6 +199,78 @@ it('从对象详情勾选名称与属性，用所选属性配置同行过滤', a
     fieldId: budget.id,
     value: null,
   });
+});
+
+it('引用属性按业务键区分同名字段，筛选时搜索编码且只持久化公开属性', async () => {
+  const object = {
+    ...detail,
+    fields: [
+      ...detail.fields,
+      {
+        ...title,
+        id: 'annualBudget',
+        key: 'yearAmount',
+        name: '预算',
+        type: 'DECIMAL',
+      },
+    ],
+  };
+  const { choose, latest } = await mount(reference, false, object);
+  await choose('引用属性', '预算 · yearAmount · 小数', 'yearAmount');
+  expect(latest().objectRef?.properties[1]).toEqual({
+    id: 'field:annualBudget',
+    name: '预算',
+    type: 'DECIMAL',
+  });
+  await choose('候选过滤', '预算 · yearAmount', 'yearAmount');
+  expect(latest().rules?.filter?.attribute).toBe('field:annualBudget');
+});
+
+it('同名同编码的资料字段与系统名称可分别搜索、选中并按稳定标识保存', async () => {
+  const object = {
+    ...detail,
+    fields: [...detail.fields, { ...title, id: 'equipmentName', key: 'name', name: '名称' }],
+  };
+  const { choose, latest } = await mount(reference, false, object);
+  await choose('引用属性', '名称 · name · 文本');
+  await choose('候选过滤', '名称 · field:equipmentName', 'name');
+  expect(latest().rules?.filter?.attribute).toBe('field:equipmentName');
+  await choose('候选过滤', '名称 · name', '名称');
+  expect(latest().rules?.filter?.attribute).toBe('name');
+});
+
+it('旧版引用保留已选名称和失效属性，显式清理前不允许把无效绑定带入新版', async () => {
+  const { host, latest, choose } = await mount(
+    {
+      ...reference,
+      objectRef: {
+        ...reference.objectRef!,
+        version: 1,
+        nameFieldId: 'oldTitle',
+        properties: [
+          { id: 'field:budget', name: '旧预算', type: 'DECIMAL' },
+          { id: 'field:removed', name: '计划金额', type: 'DECIMAL' },
+        ],
+      },
+    },
+    true,
+  );
+  expect(host.textContent).toContain('已失效 · oldTitle');
+  expect(host.textContent).toContain('旧预算');
+  expect(host.textContent).toContain('已失效 · 计划金额');
+  const upgrade = Array.from(host.querySelectorAll('button')).find((item) =>
+    item.textContent?.includes('更新到 V2'),
+  );
+  expect(upgrade!.disabled).toBe(true);
+  expect(latest().objectRef?.version).toBe(1);
+  await choose('引用属性', '已失效 · 计划金额 · field:removed · 小数');
+  expect(latest().objectRef?.properties).toEqual([
+    {
+      id: 'field:budget',
+      name: '旧预算',
+      type: 'DECIMAL',
+    },
+  ]);
 });
 
 it('已发布引用可显式升级并保留名称字段', async () => {

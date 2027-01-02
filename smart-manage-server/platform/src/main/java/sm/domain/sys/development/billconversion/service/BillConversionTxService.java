@@ -12,11 +12,13 @@ import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionFileForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
+import sm.domain.sys.development.billconversion.model.vo.ConversionFileVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
 import sm.domain.sys.development.billdesign.contract.BillConstantQuery;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
@@ -66,6 +68,16 @@ class BillConversionTxService {
         var issues = new ArrayList<ConversionIssueVO>();
         planning.compile(planning.lock(rule, List.of()), List.of(), issues);
         return List.copyOf(issues);
+    }
+
+    /** 仅从本地已发布目录获取快照。校验与正式发布使用相同约束，不保留规则编码或创建草稿。 */
+    public ConversionFileVO validateFile(ConversionFileForm request) {
+        var snapshot = planning.lock(request.rule(), List.of());
+        writer.validateDraft(snapshot);
+        // 在查找本地常量前拒绝跨库内码，避免另一个环境中相同的 ID 被当成同一份资料。
+        ConversionConstants.requirePortable(snapshot, request.number());
+        writer.validatePublication(snapshot);
+        return new ConversionFileVO(request.number(), request.name().strip(), snapshot.rule(), snapshot.source(), snapshot.target());
     }
 
     public BillPage sourcePage(ConversionSourceForm request) {

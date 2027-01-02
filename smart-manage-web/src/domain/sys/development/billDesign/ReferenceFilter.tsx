@@ -6,6 +6,7 @@ import type { BillField, BillReferenceProperty } from '../billRuntime/types';
 import { billStatusOptions } from '../billRuntime/listModel';
 import { fieldOptions } from './designOptions';
 import Property from './Property';
+import FieldSelector from './FieldSelector';
 import { canFilterBy } from './referenceModel';
 import { RuleValue } from './RuleValue';
 
@@ -39,7 +40,8 @@ function FixedFilterValue({
         <Select
           allowClear
           aria-label="筛选值"
-          showSearch={{ optionFilterProp: 'label' }}
+          showSearch={{ optionFilterProp: ['label', 'value'] }}
+          popupMatchSelectWidth={280}
           value={value}
           options={options.map((item) => ({
             value: item.value,
@@ -83,16 +85,16 @@ export default function ReferenceFilter({
   const attributes = properties.map((item) => ({
     value: item.id,
     label: item.name,
+    path: detail?.fields.find((source) => 'field:' + source.id === item.id)?.key ?? item.id,
   }));
-  if (target === 'ORG') attributes.push({ value: 'member', label: '用户有效任职' });
+  if (target === 'ORG') attributes.push({ value: 'member', label: '用户有效任职', path: 'member' });
   const member = filter?.attribute === 'member';
   const sources = fields.filter((other) => filter && canFilterBy(other, filter.attribute));
   return (
     <>
       <Property title="候选过滤">
-        <Select
+        <FieldSelector
           aria-label="候选过滤"
-          showSearch={{ optionFilterProp: 'label' }}
           placeholder="不限"
           allowClear
           value={filter?.attribute}
@@ -129,9 +131,8 @@ export default function ReferenceFilter({
             </Property>
           )}
           <Property title={member ? '任职用户' : '筛选来源'}>
-            <Select
+            <FieldSelector
               aria-label={member ? '任职用户' : '筛选来源'}
-              showSearch={{ optionFilterProp: 'label' }}
               allowClear={!member}
               placeholder={member ? '选择用户字段' : '使用固定值'}
               options={fieldOptions(sources)}

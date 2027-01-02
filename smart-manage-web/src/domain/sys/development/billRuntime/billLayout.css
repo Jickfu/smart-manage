@@ -6,6 +6,10 @@
   margin-bottom: 8px;
 }
 
+.sm-bill-panel-header:empty {
+  display: none;
+}
+
 .sm-bill-entry-actions:only-child {
   margin-inline-start: auto;
 }
@@ -39,8 +43,13 @@
   background: var(--ant-color-bg-layout);
   padding: 10px;
 }
+.sm-bill-command-bar {
+  margin-bottom: 10px;
+}
 .sm-bill-preview-body:not([data-width='auto']) {
   width: attr(data-width px, auto);
+  /* 宽度超出弹框时自动边距归零，仍能从最左侧开始滚动。 */
+  margin-inline: auto;
 }
 .sm-bill-preview-body[data-mode='list'] {
   height: 100%;

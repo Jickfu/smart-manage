@@ -203,6 +203,7 @@ class BusinessDirectory {
         view.setConditionLabels(provider.conditionLabels());
         view.setDetailFields(provider.detailFields());
         view.setDetailLabels(provider.detailLabels());
+        view.setFieldHints(provider.fieldHints());
         view.setServices(allowedServices(provider.key(), services));
         return view;
     }

@@ -146,7 +146,7 @@ export default function TemplateSourceDialog({
       ) : null}
       {!error && preview && model.data && (
         <div className="sm-bd-preview">
-          <BillPreview definition={model.data.definition} initialMode="add" />
+          <BillPreview definition={model.data.definition} initialMode="add" onExit={onClose} />
         </div>
       )}
       {!error && (!preview || !model.data) && <Spin className="sm-bd-dialog-content" />}

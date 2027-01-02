@@ -20,7 +20,13 @@ import {
 } from './designOptions';
 import { aggregates, columnFormats } from './listDesignModel';
 import { defaults, designIndex, type Change } from './model';
-import { canFilterBy, canReceiveProperty, compatibleProperties, hasCycle } from './referenceModel';
+import {
+  canFilterBy,
+  canReceiveProperty,
+  compatibleProperties,
+  hasCycle,
+  rulePropertyIssue,
+} from './referenceModel';
 import type { DesignCatalog } from './types';
 
 function sameReference(before: BillField, field: BillField) {
@@ -279,6 +285,10 @@ export function changeField(
     next.rules?.some((rule) => rule.targetId === field.id || ruleInputs(rule).has(field.id))
   )
     return '请先调整业务规则中的字段绑定';
+  if ('objectRef' in patch) {
+    const issue = rulePropertyIssue(next.rules, fields, before);
+    if (issue) return issue;
+  }
   if (changed || patch.options || 'objectRef' in patch) {
     const active = enabledCodes(field);
     const removed = new Set([...enabledCodes(before)].filter((code) => !active.has(code)));

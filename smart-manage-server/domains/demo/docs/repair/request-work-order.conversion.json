@@ -1,0 +1,41 @@
+{
+  "number": "createRepairOrder",
+  "name": "生成维修工单",
+  "rule": {
+    "schemaVersion": 1,
+    "source": { "objectKey": "demo.repair.request", "version": 1 },
+    "target": { "objectKey": "demo.repair.work_order", "version": 1 },
+    "bizDate": { "kind": "HEADER", "key": "bizDate" },
+    "entries": [],
+    "mappings": [
+      {
+        "target": { "scope": "head", "fieldId": "requestNo" },
+        "value": { "kind": "HEADER", "key": "number" },
+        "onNull": "ERROR"
+      },
+      {
+        "target": { "scope": "head", "fieldId": "equipment" },
+        "value": { "kind": "FIELD", "scope": "head", "fieldId": "equipment" },
+        "onNull": "ERROR"
+      },
+      {
+        "target": { "scope": "head", "fieldId": "priority" },
+        "value": { "kind": "FIELD", "scope": "head", "fieldId": "priority" },
+        "onNull": "ERROR"
+      },
+      {
+        "target": { "scope": "head", "fieldId": "estimate" },
+        "value": { "kind": "FIELD", "scope": "head", "fieldId": "estimate" },
+        "onNull": "ERROR"
+      },
+      {
+        "target": { "scope": "head", "fieldId": "issue" },
+        "value": { "kind": "FIELD", "scope": "head", "fieldId": "issue" },
+        "onNull": "ERROR"
+      }
+    ],
+    "plugins": [],
+    "allowRepeat": false,
+    "writebacks": []
+  }
+}

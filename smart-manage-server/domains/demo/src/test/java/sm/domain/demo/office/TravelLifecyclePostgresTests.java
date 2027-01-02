@@ -16,7 +16,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.node.ObjectNode;
 
-import sm.domain.sys.base.app.model.form.AppSaveForm;
 import sm.domain.sys.base.app.service.AppDevelopmentService;
 import sm.domain.sys.development.appsolution.model.form.SolutionDownloadForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionIdForm;
@@ -27,11 +26,7 @@ import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
 import sm.domain.sys.development.appsolution.service.AppSolutionService;
 import sm.domain.sys.development.appsolution.service.SolutionInstallService;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceInitializationForm;
-import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
-import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusCommandForm;
-import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusSaveForm;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceInitializationVO.Dataset;
-import sm.domain.sys.development.appworkspace.service.WorkspaceCatalogService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceInitializationService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
@@ -73,13 +68,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
     }
 
     private long createApplication() {
-        var form = new AppSaveForm();
-        form.setNumber("trip_lab");
-        form.setName("差旅独立验证");
-        form.setDomainId(jdbc.queryForObject("SELECT id FROM t_sys_domain WHERE number='demo'", Long.class));
-        var app = context.getBean(AppDevelopmentService.class).create(form, null);
-        assertThat(context.getBean(WorkspaceGroupService.class).catalog()).anyMatch(item -> item.id() == app && item.managed() && !item.enabled() && !item.launched());
-        return app;
+        return createApplication("trip_lab", "差旅独立验证");
     }
 
     private long buildApplication(boolean workflowEnabled) {
@@ -250,17 +239,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
     }
 
     private void enableMenus() {
-        var workspace = context.getBean(WorkspaceCatalogService.class);
-        try (var permissions = mockStatic(StpUtil.class)) {
-            var menus = workspace.menus(APPLICATION);
-            assertThat(menus.live()).hasSize(4).allMatch(item -> !item.enabled());
-            var enabled = menus.live().stream().map(item -> new WorkspaceMenuForm(item.menu(), item.parentNumber(), true)).toList();
-            workspace.saveMenus(new WorkspaceMenusSaveForm(APPLICATION, menus.baseline(), null, null, enabled));
-            var pending = workspace.menus(APPLICATION);
-            assertThat(pending.live()).allMatch(item -> !item.enabled());
-            workspace.applyMenus(new WorkspaceMenusCommandForm(APPLICATION, pending.id(), pending.version()));
-            assertThat(workspace.menus(APPLICATION).live()).allMatch(WorkspaceMenuForm::enabled);
-        }
+        enableMenus(APPLICATION, 4);
     }
 
     private void takeOffline(long appId) {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { isDeliveryRejected } from '../../delivery/rejected';
+import { useDeliveryCommand } from '../../delivery/useDeliveryCommand';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -52,10 +52,7 @@ export function useReleaseActions(
       })),
     );
   }
-  const execute = useCommandMutation({
-    gcTime: 0,
-    networkMode: 'always',
-    retry: false,
+  const { command: execute, uncertain: previous } = useDeliveryCommand({
     mutationFn: releaseApi.execute,
     onSuccess: async (result) => {
       await accept(result);
@@ -65,8 +62,6 @@ export function useReleaseActions(
     },
   });
   const busy = check.isPending || execute.isPending;
-  const previous =
-    execute.isError && !isDeliveryRejected(execute.error) ? execute.variables : undefined;
   const uncertain =
     // 刷新或切换页签只暂停执行，不解除原请求锁定。查到新版计划后才恢复编辑。
     previous && previous.id === plan?.id && previous.version === plan.version

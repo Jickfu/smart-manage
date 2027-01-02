@@ -4,8 +4,15 @@ import type { RuleValue as Expression } from '../billRuntime/businessRules';
 import { bindRuleExpression, sourceFields, type RuleColumn } from './ruleOptions';
 import type { BillField } from '../billRuntime/types';
 import FunctionPicker from '../formula/FunctionPicker';
-import { scalarLabel, versionSignature, type FormulaSignature } from '../formula/types';
+import {
+  scalarLabel,
+  scalarTypes,
+  versionSignature,
+  type FormulaSignature,
+} from '../formula/types';
+import { useExpressionInsertion } from '../formula/useExpressionInsertion';
 import { RuleValue } from './RuleValue';
+import FieldSelector from './FieldSelector';
 
 const kinds = {
   FIELD: '字段',
@@ -28,6 +35,67 @@ interface Props {
   onChange: (next: Expression) => void;
 }
 
+function expressionFields(columns: RuleColumn[], target: RuleColumn, aggregate = false) {
+  return sourceFields(
+    columns.filter(
+      ({ entity, field }) =>
+        field.id !== target.field.id &&
+        (aggregate ? entity.key !== 'head' : entity.key === 'head' || target.entity === entity),
+    ),
+  );
+}
+
+function ExpressionInput({
+  target,
+  columns,
+  functions,
+  onChange,
+}: Pick<Props, 'target' | 'columns' | 'functions' | 'onChange'>) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string>();
+  const { editor, insert } = useExpressionInsertion(text, (next) => {
+    setText(next);
+    setError(undefined);
+  });
+  const choices = expressionFields(columns, target).filter((item) =>
+    Object.hasOwn(scalarTypes, item.field.type),
+  );
+  return (
+    <Flex vertical gap={4}>
+      <FieldSelector
+        aria-label="插入字段路径"
+        placeholder="插入字段或引用属性"
+        options={choices.map(({ label, path }) => ({ label, value: path }))}
+        onChange={insert}
+      />
+      <Input.TextArea
+        {...editor}
+        aria-label="取值表达式"
+        autoSize={{ minRows: 2, maxRows: 6 }}
+        placeholder="例如 daysBetween.v1(head.startDate, head.endDate)"
+      />
+      <Flex justify="space-between" align="center">
+        <Typography.Text type={error ? 'danger' : 'secondary'}>
+          {error ?? '可用 sum、first、count 汇总明细，文本用单引号包围'}
+        </Typography.Text>
+        <Button
+          size="small"
+          onClick={() => {
+            const result = bindRuleExpression(text, columns, target, functions);
+            if (!result.value) {
+              setError(result.error);
+              return;
+            }
+            onChange(result.value);
+          }}
+        >
+          转为结构化取值
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
+
 export default function RuleExpression({
   target,
   type,
@@ -38,8 +106,30 @@ export default function RuleExpression({
   onTyping,
   onChange,
 }: Props) {
-  const [text, setText] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [typing, setTyping] = useState(false);
+  function editText(active: boolean) {
+    onTyping?.(active);
+    setTyping(active);
+  }
+  if (typing)
+    return (
+      <Flex vertical gap={8}>
+        <Flex justify="end">
+          <Button type="link" size="small" onClick={() => editText(false)}>
+            取消录入
+          </Button>
+        </Flex>
+        <ExpressionInput
+          target={target}
+          columns={columns}
+          functions={functions}
+          onChange={(next) => {
+            onChange(next);
+            editText(false);
+          }}
+        />
+      </Flex>
+    );
   const head = target.entity.key === 'head';
   const items = (Object.keys(kinds) as Expression['kind'][]).filter((kind) => {
     if (kind === 'FUNCTION') return depth < 6;
@@ -50,15 +140,7 @@ export default function RuleExpression({
       (kind === 'FIRST' || (kind === 'SUM' ? numeric.includes(type) : type === 'INTEGER'))
     );
   });
-  const sources = sourceFields(
-    columns.filter(
-      ({ entity, field }) =>
-        field.id !== target.field.id &&
-        (value.kind === 'FIELD'
-          ? entity.key === 'head' || target.entity === entity
-          : entity.key !== 'head'),
-    ),
-  ).filter(
+  const sources = expressionFields(columns, target, value.kind !== 'FIELD').filter(
     (option) =>
       (value.kind === 'FIELD' || !option.property) &&
       (value.kind === 'COUNT' || option.field.type === type),
@@ -72,66 +154,9 @@ export default function RuleExpression({
     <Flex vertical gap={8}>
       {!depth && (
         <Flex justify="end">
-          {text === undefined ? (
-            <Button
-              type="link"
-              size="small"
-              onClick={() => {
-                onTyping?.(true);
-                setText('');
-              }}
-            >
-              输入表达式
-            </Button>
-          ) : (
-            <Button
-              type="link"
-              size="small"
-              onClick={() => {
-                onTyping?.(false);
-                setText(undefined);
-                setError(undefined);
-              }}
-            >
-              取消录入
-            </Button>
-          )}
-        </Flex>
-      )}
-      {text !== undefined && (
-        <Flex vertical gap={4}>
-          <Input.TextArea
-            aria-label="取值表达式"
-            value={text}
-            maxLength={1024}
-            autoSize={{ minRows: 2, maxRows: 6 }}
-            placeholder="按 实体键.字段键 取值，例如 daysBetween.v1(head.startDate, head.endDate)"
-            onChange={(event) => {
-              setText(event.target.value);
-              setError(undefined);
-            }}
-          />
-          <Flex justify="space-between" align="center">
-            <Typography.Text type={error ? 'danger' : 'secondary'}>
-              {error ?? '可用 sum、first、count 汇总明细，文本用单引号包围'}
-            </Typography.Text>
-            <Button
-              size="small"
-              onClick={() => {
-                const result = bindRuleExpression(text, columns, target, functions);
-                if (!result.value) {
-                  setError(result.error);
-                  return;
-                }
-                onChange(result.value);
-                onTyping?.(false);
-                setText(undefined);
-                setError(undefined);
-              }}
-            >
-              转为结构化取值
-            </Button>
-          </Flex>
+          <Button type="link" size="small" onClick={() => editText(true)}>
+            输入表达式
+          </Button>
         </Flex>
       )}
       <div className="sm-bd-rule-source">
@@ -165,11 +190,10 @@ export default function RuleExpression({
             }
           />
         ) : (
-          <Select
+          <FieldSelector
             aria-label="来源字段"
-            showSearch={{ optionFilterProp: 'label' }}
             placeholder="选择来源字段"
-            options={sources.map(({ value, label }) => ({ value, label }))}
+            options={sources}
             value={
               value.property ? value.fieldId + '/' + value.property : (value.fieldId ?? undefined)
             }

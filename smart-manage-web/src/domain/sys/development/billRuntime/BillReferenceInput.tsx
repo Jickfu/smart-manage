@@ -4,7 +4,7 @@ import { BillEventContext } from './billEventContext';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { useUserStore } from '@/stores/user';
 import { billApi } from './api';
-import { referenceExamplePage, sampleReference } from './billSample';
+import { referenceExamplePage } from './billSample';
 import {
   isMultiple,
   isEmpty,
@@ -145,13 +145,12 @@ export default function BillReferenceInput({
     queryFn: () => resolution!.resolve!(field.id, filterValue, checkIds),
     meta: { errorPresentation: 'local' },
   });
-  const current =
-    !published && incomplete && ids[0] === 'preview'
-      ? [sampleReference(field)]
-      : check && !resolve.isError
-        ? resolve.data
-        : undefined;
-  const resolved = incomplete && !multiple && !resolve.isFetching ? current?.[0] : undefined;
+  const current = check && !resolve.isError ? resolve.data : undefined;
+  // 预览复制只带标识。按目标字段补齐样例，不能把草稿中的固定 ID 误当作样例。
+  const resolved =
+    incomplete && !multiple && !blocked && !resolve.isFetching
+      ? (current?.[0] ?? examples?.find((option) => option.id === ids[0]))
+      : undefined;
   useEffect(() => {
     if (resolved) onResolved?.(resolved);
   }, [resolved, onResolved]);
@@ -167,6 +166,8 @@ export default function BillReferenceInput({
       return current.find((option) => option.id === item.id) ?? { id: item.id, name: '引用已失效' };
     if (blocked && !disabled) return { id: item.id, name: '引用已失效' };
     if (!item.name && check) return { id: item.id, name: '加载中…' };
+    if (examples && (!item.name || !item.number))
+      return examples.find((option) => option.id === item.id) ?? item;
     return item;
   });
   return (

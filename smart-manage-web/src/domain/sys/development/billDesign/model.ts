@@ -1,5 +1,6 @@
 import { listUsesField } from '../billRuntime/listModel';
 import { fieldTypes } from '../billRuntime/fieldTypes';
+import { editCommands } from '../billRuntime/commandModel';
 import { generateUUID } from '@/utils';
 import type {
   BillControl,
@@ -134,7 +135,10 @@ export function designIndex(definition: BillDefinition) {
       : node.type === 'Field'
         ? '未绑定字段'
         : containers[node.type]);
-  return { controls, parents, fields, owners, entities, bindings, caption };
+  const toolbar = new Map(
+    editCommands(definition).map((item) => [toolbarArea + ':' + item.key, item]),
+  );
+  return { controls, parents, fields, owners, entities, bindings, caption, toolbar };
 }
 
 export type DesignIndex = ReturnType<typeof designIndex>;
@@ -184,6 +188,17 @@ function hostEntity(definition: BillDefinition, container: BillControl) {
   if (container.type === 'FieldPanel') return definition.entities[0];
   if (container.type === 'EntryTable')
     return definition.entities.find((entity) => entity.id === container.entityId);
+}
+
+/** 新建、拖动和批量布局都须检查移动后的整棵子树。 */
+export function fitsLayout(index: DesignIndex, parent: BillControl, node: BillControl) {
+  let ancestors = 0;
+  for (let cursor: BillControl | undefined = parent; cursor; cursor = index.parents.get(cursor.id))
+    ancestors++;
+  function fits(item: BillControl, depth: number): boolean {
+    return depth < 12 && (!item.children || item.children.every((child) => fits(child, depth + 1)));
+  }
+  return fits(node, ancestors);
 }
 
 // 画布和大纲只使用这一条放置命令。先在副本中检查目标，再一次性提交布局与新字段。
@@ -281,13 +296,7 @@ export function place(
   // 移动容器时必须把子树也算入嵌套深度，避免产生无法再保存的草稿。
   if (action.kind !== 'move' && index.controls.size + 1 + (node.children?.length ?? 0) > 1500)
     return '最多允许 1500 个控件';
-  let ancestors = 0;
-  for (let cursor: BillControl | undefined = parent; cursor; cursor = index.parents.get(cursor.id))
-    ancestors++;
-  function fits(item: BillControl, depth: number): boolean {
-    return depth < 12 && (!item.children || item.children.every((child) => fits(child, depth + 1)));
-  }
-  if (!fits(node, ancestors)) return '控件嵌套最多 12 层';
+  if (!fitsLayout(index, parent, node)) return '控件嵌套最多 12 层';
   const children = (parent.children ??= []);
   const insertion =
     side === 'inside' ? children.length : children.indexOf(target) + (side === 'after' ? 1 : 0);
@@ -482,10 +491,3 @@ export const documentArea = ':document';
 export const attachmentArea = ':attachments';
 export const systemArea = 'sys';
 export const toolbarArea = ':toolbar';
-export const commandLabel: Record<string, string> = { save: '保存', submit: '提交', exit: '退出' };
-export function formCommands(definition: BillDefinition) {
-  return [
-    ...definition.operations.filter((operation) => operation === 'save' || operation === 'submit'),
-    'exit',
-  ];
-}

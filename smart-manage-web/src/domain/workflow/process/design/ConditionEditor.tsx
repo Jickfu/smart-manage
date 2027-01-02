@@ -5,6 +5,7 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import type { EditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import AppModal from '@/domain/common/component/AppModal';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { ConditionValueInput } from './ConditionValueInput';
 import {
   conditionError,
   operators,
@@ -164,7 +165,8 @@ function RuleEditor({
   fields: FieldChoice[];
   onChange: (rule: Rule) => void;
 }) {
-  const type = fields.find((field) => field.value === rule.field)?.type;
+  const selected = fields.find((field) => field.value === rule.field);
+  const type = selected?.type;
   const needsValue = rule.operator !== 'EMPTY' && rule.operator !== 'NOT_EMPTY';
   return (
     <div className="sm-wf-rule">
@@ -210,10 +212,12 @@ function RuleEditor({
               onChange={(valueField) => onChange({ ...rule, valueField })}
             />
           ) : (
-            <Input
-              placeholder={type === 'NUMBER' ? '输入数值' : '输入文本'}
+            <ConditionValueInput
+              usage="condition"
+              field={selected}
+              label="条件常量"
               value={rule.value}
-              onChange={(event) => onChange({ ...rule, value: event.target.value })}
+              onChange={(value) => onChange({ ...rule, value })}
             />
           )}
         </>

@@ -11,7 +11,9 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.exception.BizException;
+import sm.system.workflow.WorkflowBusiness.FieldOption;
 import sm.system.workflow.WorkflowBusiness.FieldType;
+import sm.system.workflow.WorkflowBusiness.InputKind;
 import sm.system.workflow.WorkflowSubmission;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -66,6 +68,33 @@ class BillWorkflowFieldsTests {
         assertEquals(Map.of("amount", FieldType.NUMBER), fields.details().get("costs"));
         assertEquals("金额", fields.detailLabels().get("costs.amount"));
         assertEquals(List.of(Map.of("amount", "1234567890123456.78")), inputs.get("costs"));
+    }
+
+    @Test
+    void providesChoicesByBusinessPathWithoutExposingReferencedRecords() {
+        var definition = json.readValue("""
+                {"objectKey":"demo.repair.request","name":"设备报修单","workflowEnabled":true,
+                 "entities":[{"key":"head","fields":[
+                     {"key":"priority","name":"紧急程度","type":"ENUM","options":[
+                         {"value":"URGENT","label":"紧急"},{"value":"LEGACY","label":"历史","disabled":true}]},
+                     {"key":"equipment","name":"设备","type":"REFERENCE","target":"BILL"},
+                     {"key":"tags","name":"标签","type":"MULTI_ENUM"}]},
+                    {"key":"costs","name":"费用","fields":[
+                     {"key":"priority","name":"分类","type":"ENUM","options":[{"value":"A","label":"交通"}]},
+                     {"key":"confirmed","name":"已确认","type":"BOOLEAN"},
+                     {"key":"incurred","name":"发生日期","type":"DATE"}]}]}
+                """, BillDefinitionForm.class);
+        var fields = BillWorkflowFields.from(definition);
+        assertEquals(FieldType.TEXT, fields.head().get("priority"));
+        assertEquals(List.of(new FieldOption("URGENT", "紧急", false), new FieldOption("LEGACY", "历史", true)), fields.hints().get("priority").options());
+        assertEquals(List.of(new FieldOption("A", "交通", false)), fields.hints().get("costs.priority").options());
+        assertEquals(List.of("true", "false"), fields.hints().get("costs.confirmed").options().stream().map(FieldOption::value).toList());
+        assertEquals(InputKind.DATE, fields.hints().get("bizDate").kind());
+        assertEquals(InputKind.REFERENCE, fields.hints().get("billId").kind());
+        assertEquals(InputKind.DATE, fields.hints().get("costs.incurred").kind());
+        assertEquals(InputKind.REFERENCE, fields.hints().get("equipment").kind());
+        assertEquals(List.of(), fields.hints().get("equipment").options());
+        assertFalse(fields.hints().containsKey("tags"));
     }
 
     @Test

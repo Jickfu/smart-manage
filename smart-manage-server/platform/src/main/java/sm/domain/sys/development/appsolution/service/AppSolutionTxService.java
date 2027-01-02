@@ -15,6 +15,7 @@ import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
 import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
 import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
+import sm.domain.sys.development.appsolution.model.vo.SolutionPlanVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
@@ -47,6 +48,11 @@ class AppSolutionTxService {
     private final DirectoryPublication directories;
     private final JsonMapper json;
     private final CurrentUserContext user;
+
+    /** 制品解包和格式检查已在事务外完成。回填预检需要在同一事务内核对单头、分录和引用。 */
+    public SolutionPlanVO plan(SolutionPackage bundle) {
+        return planner.plan(bundle).view();
+    }
 
     public AppSolutionEntity save(SolutionSaveForm form) {
         SolutionChecks.identity(form.number(), form.name(), form.application());

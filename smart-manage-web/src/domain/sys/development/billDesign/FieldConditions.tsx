@@ -3,6 +3,7 @@ import type { Condition } from '../billRuntime/fieldTypes';
 import { isMultiple } from '../billRuntime/billValues';
 import type { BillField } from '../billRuntime/types';
 import Property from './Property';
+import FieldSelector from './FieldSelector';
 import { RuleValue } from './RuleValue';
 import { fieldOptions } from './designOptions';
 
@@ -32,10 +33,9 @@ export default function FieldConditions({
   return (
     <>
       <Property title={label}>
-        <Select
+        <FieldSelector
           aria-label={label}
           allowClear
-          showSearch={{ optionFilterProp: 'label' }}
           placeholder="不限"
           options={fieldOptions(fields)}
           value={value?.fieldId}

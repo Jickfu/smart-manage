@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
@@ -86,6 +87,11 @@ class BillCatalogWriter {
 
     /** 同版重装也要发现登记缺失。菜单排序、显示名、启停和角色分配属于目标环境，均不参与比较。 */
     void checkInstalled(BillDefinitionForm installed, long appId, long featureId) {
+        checkOwnership(installed, installed, featureId, false);
+        checkFeature(installed, appId, featureId);
+    }
+
+    void checkFeature(BillDefinitionForm installed, long appId, long featureId) {
         var permissions = PublishedPages.verify(jdbc, installed.objectKey(), appId, featureId);
         String prefix = installed.objectKey().replace('.', ':') + ":";
         for (String action : actions(installed)) {
@@ -94,21 +100,29 @@ class BillCatalogWriter {
         for (var command : BillActions.custom(installed)) {
             check(permissions.contains(prefix + command.permission()), "已发布单据缺少自定义操作权限：" + command.name());
         }
-        var existing = jdbc.query("""
-                SELECT object_name,object_role FROM t_sys_feature_data_object WHERE feature_id=? AND schema_name='public'
-                """, (row, index) -> Map.entry(row.getString(1), row.getString(2)), featureId);
-        for (var binding : dataObjects(installed)) {
-            check(existing.contains(Map.entry(binding.tableName(), binding.role())), "已安装表缺少原有目录登记：" + binding.tableName());
-        }
     }
 
-    void checkOwnership(BillDefinitionForm model, Long featureId) {
-        for (var binding : dataObjects(model)) {
-            check(!jdbc.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM t_sys_feature_data_object
-            WHERE schema_name='public' AND object_name=? AND feature_id IS DISTINCT FROM ?)
-            """, Boolean.class, binding.tableName(), featureId), "表名已登记在其他功能下：" + binding.tableName());
+    /** 改名前先验证旧表归属，避免缺失、转属的目录行在读取存量业务数据后才被发现。 */
+    void checkOwnership(BillDefinitionForm installed, BillDefinitionForm model, Long featureId, boolean lock) {
+        var previous = installed == null ? List.<DataObject>of() : dataObjects(installed);
+        var names = new TreeSet<String>();
+        previous.forEach(binding -> names.add(binding.tableName()));
+        dataObjects(model).forEach(binding -> names.add(binding.tableName()));
+        var registered = new HashMap<String, String>();
+        String sql = """
+                SELECT object_name,feature_id,object_type,object_role
+                FROM t_sys_feature_data_object WHERE schema_name='public' AND object_name=ANY(?) ORDER BY object_name
+                """;
+        jdbc.query(sql + (lock ? " FOR UPDATE" : ""), row -> {
+            String name = row.getString(1);
+            check(Objects.equals(featureId, row.getLong(2)), "表名已登记在其他功能下：" + name);
+            check("TABLE".equals(row.getString(3)), "数据对象登记类型与物理表不符：" + name);
+            registered.put(name, row.getString(4));
+        }, new SqlArrayValue("varchar", names.toArray()));
+        for (var binding : previous) {
+            check(binding.role().equals(registered.remove(binding.tableName())), "已安装表缺少原有目录登记：" + binding.tableName());
         }
+        check(registered.isEmpty(), "目标表名已有目录登记，请先核对归属");
     }
 
     long register(BillDefinitionForm model, long appId, Long previous, BillDefinitionForm installed, long actor) {

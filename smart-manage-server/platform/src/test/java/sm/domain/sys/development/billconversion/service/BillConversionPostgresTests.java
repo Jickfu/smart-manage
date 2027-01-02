@@ -21,6 +21,7 @@ import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionFileForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -435,6 +436,10 @@ class BillConversionPostgresTests extends BillConversionFixture {
             var options = new DrawOptionsForm(TARGET, 1L);
             var chosen = drawSources(request);
             var alternate = json.readValue(RULE.replace("98703", "98702"), ConversionRuleForm.class);
+            // 本地合法的资料内码不能作为可移植规则文件传给另一个环境。
+            var file = new ConversionFileForm("expense_other", "另一个费用项目", alternate);
+            var rejected = assertThrows(BizException.class, () -> rules.validateFile(file));
+            assertThat(rejected.getMsg()).contains("本地基础资料固定值");
             var saved = rules.save(new ConversionSaveForm(null, null, "expense_other", "另一个费用项目", alternate));
             var released = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
             assertThat(push.drawOptions(options)).hasSize(2);

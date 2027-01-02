@@ -24,6 +24,7 @@ export default function SolutionReview({ resourceId, active }: DomainViewProps) 
     conditionLabels: selected.conditionLabels,
     detailFields: selected.collections,
     detailLabels: selected.detailLabels,
+    fieldHints: selected.fieldHints,
   };
   function caption(code: string, business: string) {
     const item = review.plan.items.find((entry) =>

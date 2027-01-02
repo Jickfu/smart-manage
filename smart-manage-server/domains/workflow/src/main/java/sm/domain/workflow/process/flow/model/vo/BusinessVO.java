@@ -48,6 +48,8 @@ public class BusinessVO {
     private Map<String, Map<String, WorkflowBusiness.FieldType>> detailFields;
     @Schema(description = "明细集合和列的显示名")
     private Map<String, String> detailLabels;
+    @Schema(description = "单头和明细条件的输入控件及可选值")
+    private Map<String, WorkflowBusiness.FieldHint> fieldHints;
     @Schema(description = "当前单据可选的公开服务和本单据私有服务")
     private List<BusinessServiceVO> services;
 }

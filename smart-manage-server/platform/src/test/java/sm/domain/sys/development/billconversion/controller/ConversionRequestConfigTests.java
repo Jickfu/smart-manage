@@ -16,6 +16,7 @@ import org.springframework.mock.http.MockHttpInputMessage;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.billconversion.model.form.ConversionFileForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
@@ -41,6 +42,21 @@ class ConversionRequestConfigTests {
         var builder = HttpMessageConverters.forServer().registerDefaults().withJsonConverter(converter);
         new ConversionRequestConfig().configureMessageConverters(builder);
         builder.build();
+    }
+
+    @Test
+    void standaloneFileDoesNotAcceptLocalIdentitiesOrRepeatedProperties() throws IOException {
+        String content = """
+                {"number":"createOrder","name":"生成工单","rule":{"schemaVersion":1}}
+                """;
+        assertEquals("createOrder", read(ConversionFileForm.class, content).number());
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionFileForm.class, content.replace("\"生成工单\"", "123")));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionFileForm.class, content.replace(":1", ":\"1\"")));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionFileForm.class, content.replace(":1", ":1,\"allowRepeat\":2")));
+        for (String extra : List.of("id", "version", "workspaceGroupId", "sourceSnapshot", "probes", "number")) {
+            String unexpected = "{\"" + extra + "\":null," + content.substring(1);
+            assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionFileForm.class, unexpected));
+        }
     }
 
     @Test

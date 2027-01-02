@@ -5,6 +5,8 @@ import { App, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
+import { chooseJsonFile } from '@/test/chooseJsonFile';
+import * as fileDownload from '../delivery/designFile';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import { OperationType } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
@@ -291,6 +293,83 @@ it.each([true, false])(
     );
   },
 );
+
+it('转换文件按原文核对，取消保留输入，确认后只载入新增页，导出不含本地快照', async () => {
+  const file = { number: existing.number, name: existing.name, rule: design.rule };
+  const raw = JSON.stringify(file, null, 2);
+  const check = vi
+    .spyOn(billConversionApi, 'validateFile')
+    .mockResolvedValue({ ...file, source, target });
+  const save = vi.spyOn(billConversionApi, 'save');
+  const download = vi.spyOn(fileDownload, 'downloadDesignFile').mockImplementation(() => {});
+  await render(<BillConversionEditPage {...app} operationType={OperationType.ADDNEW} />);
+  const name = await changeName('当前内容');
+  await chooseJsonFile(host, raw);
+  expect(check).toHaveBeenCalledWith(raw);
+  await click(button('取消'));
+  expect(name.value).toBe('当前内容');
+  await chooseJsonFile(host, raw);
+  await click(button('载入规则'));
+  await settle();
+  expect(name.value).toBe(existing.name);
+  expect(button('试算').disabled).toBe(false);
+  expect(button('发布').disabled).toBe(true);
+  await click(button('导出'));
+  await settle();
+  expect(download).toHaveBeenCalledWith(
+    raw,
+    existing.number + '.conversion.json',
+    expect.any(Function),
+  );
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['permission', 'version'])(
+  '确认载入前重新核对当前权限和对象版本，保留原内容 %s',
+  async (changed) => {
+    const file = { number: existing.number, name: existing.name, ...design };
+    vi.spyOn(billConversionApi, 'validateFile').mockResolvedValue(file);
+    await render(<BillConversionEditPage {...app} operationType={OperationType.ADDNEW} />);
+    const name = await changeName('原输入');
+    await chooseJsonFile(host, JSON.stringify(file));
+    await act(async () => {
+      if (changed === 'permission') {
+        client.setQueryData(
+          ['current-user-permissions', billConversionAccess.prefix],
+          Object.values(billConversionAccess.permissions).filter(
+            (item) => item !== billConversionAccess.permissions.validate,
+          ),
+        );
+      } else {
+        client.setQueryData(billObjectKeys.lists(), [source, { ...target, version: 2 }]);
+      }
+    });
+    await settle();
+    await click(button('载入规则'));
+    await settle();
+    expect(name.value).toBe('原输入');
+    expect(button('试算').disabled).toBe(true);
+  },
+);
+
+it('已保存的转换规则不提供文件覆盖入口，校验权限撤回后不再提供导出', async () => {
+  const page = (
+    <BillConversionEditPage {...app} billId={existing.id} operationType={OperationType.EDIT} />
+  );
+  await render(page);
+  expect(button('导入')).toBeUndefined();
+  expect(button('导出')).toBeDefined();
+  await act(async () => {
+    client.setQueryData(
+      ['current-user-permissions', billConversionAccess.prefix],
+      Object.values(billConversionAccess.permissions).filter(
+        (item) => item !== billConversionAccess.permissions.validate,
+      ),
+    );
+  });
+  await settle();
+  expect(button('导出')).toBeUndefined();
+});
 
 it('新建时按操作能力挑选两端，未保存的配置也能校验和试算', async () => {
   const validate = vi.spyOn(billConversionApi, 'validate').mockResolvedValue([]);

@@ -2,7 +2,9 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
@@ -78,13 +80,20 @@ class BillEvolutionStore {
         }
     }
 
-    List<BillDelivery.Revision> history(String key) {
-        return jdbc.query("""
-            SELECT release.published_version,release.definition,evolution.fills
+    void visitHistory(Set<String> keys, BiConsumer<String, BillDelivery.Revision> visitor) {
+        jdbc.query("""
+            SELECT design.object_key,release.published_version,release.definition,evolution.fills
             FROM t_sys_bill_design design JOIN t_sys_bill_release release ON release.design_id=design.id
             LEFT JOIN t_sys_bill_evolution evolution ON evolution.design_id=design.id AND evolution.published_version=release.published_version
-            WHERE design.object_key=? ORDER BY release.published_version
-            """, (row, index) -> new BillDelivery.Revision(row.getInt(1), BillDeliveryDefinition.write(codec.read(row.getString(2))), read(row.getString(3))), key);
+            WHERE design.object_key=ANY(?) ORDER BY design.object_key,release.published_version
+            """, statement -> {
+            statement.setObject(1, keys.toArray(String[]::new));
+            // 组包已持有全部成员的发布锁。单版正文可达百万字符，按游标分批，避免每个成员保留整段历史正文。
+            statement.setFetchSize(8);
+        }, row -> {
+            var definition = BillDeliveryDefinition.write(codec.read(row.getString(3)));
+            visitor.accept(row.getString(1), new BillDelivery.Revision(row.getInt(2), definition, read(row.getString(4))));
+        });
     }
 
     private UUID id(BillDesignForm form) {

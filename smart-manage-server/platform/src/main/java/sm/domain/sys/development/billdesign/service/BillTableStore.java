@@ -178,6 +178,30 @@ final class BillTableStore {
         return records.getFirst();
     }
 
+    /** 存量核验在单头上同时应用读取、保存和当前组织范围。只有已锁定的授权单头才能加载分录。 */
+    List<BillRecordVO> backfillBatch(BillDefinitionForm definition, long orgId, long userId, List<Long> ids) {
+        requireTransaction();
+        var scope = BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.SAVE);
+        var head = definition.entities().getFirst();
+        String name = table(definition, head);
+        String sql = HEAD + columns(name, head.fields()) + " FROM " + name + " WHERE " + scope.condition() + " AND id=ANY(?) ORDER BY id FOR SHARE";
+        var records = jdbc.query(sql, (result, index) -> record(result, head.fields(), new LinkedHashMap<>()), scope.arguments(new SqlArrayValue("int8", ids.toArray())));
+        if (records.isEmpty()) {
+            return records;
+        }
+        var owners = records.stream().collect(Collectors.toMap(BillRecordVO::id, BillRecordVO::entries));
+        for (var section : details(definition)) {
+            String source = table(definition, section);
+            owners.values().forEach(entries -> entries.put(section.key(), new ArrayList<>()));
+            String rows = "SELECT parent_id,id" + columns(source, section.fields()) + " FROM " + source + " WHERE parent_id=ANY(?) ORDER BY parent_id,sort";
+            jdbc.query(rows, result -> {
+                var entry = new BillRecordVO.Row(result.getLong("id"), BillTableFields.read(result, section.fields()));
+                owners.get(result.getLong("parent_id")).get(section.key()).add(entry);
+            }, new SqlArrayValue("int8", owners.keySet().toArray()));
+        }
+        return records;
+    }
+
     /** 对已有单据先锁定并校验归属、版本和状态，避免在确认编辑资格前运行任何业务插件。 */
     void requireEditable(BillDefinitionForm definition, long orgId, long userId, long id, Integer version, boolean submit) {
         requireTransaction();

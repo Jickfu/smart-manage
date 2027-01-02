@@ -3,10 +3,9 @@ import { Alert, Typography } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { generateUUID } from '@/utils';
 import { changeSummary } from '../delivery/evolution';
-import { isDeliveryRejected } from '../delivery/rejected';
+import { useDeliveryCommand } from '../delivery/useDeliveryCommand';
 import { refreshInstallation } from './installCache';
 import type { Plan, Run } from './types';
 
@@ -27,10 +26,8 @@ export function useInstallation<Request extends { requestId: string }>(
   const client = useQueryClient();
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
-  const install = useCommandMutation({
-    gcTime: 0,
-    networkMode: 'always',
-    retry: false,
+  const { command: install, uncertain } = useDeliveryCommand({
+    previousRequest,
     mutationFn,
     onSuccess: async (run) => {
       // HTTP 成功也可能返回回滚凭证，刷新失败不能把安装结果改报成成功。
@@ -57,12 +54,6 @@ export function useInstallation<Request extends { requestId: string }>(
       active.current = undefined;
     };
   }, [ready, target]);
-  const uncertain =
-    install.isError && !isDeliveryRejected(install.error)
-      ? install.variables
-      : install.isIdle
-        ? previousRequest
-        : undefined;
   function execute(
     action: string,
     plan: Plan,

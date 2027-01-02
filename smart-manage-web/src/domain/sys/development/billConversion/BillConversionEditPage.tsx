@@ -28,6 +28,7 @@ import SimulationDialog from './SimulationDialog';
 import type { Issue, Probe, RuleDetail } from './types';
 import { useConversionDirectory } from './useConversionDirectory';
 import { useRuleDesign } from './useRuleDesign';
+import { useRuleFile } from './useRuleFile';
 
 const permissions = billConversionAccess.permissions;
 
@@ -165,7 +166,25 @@ export default function BillConversionEditPage(props: PageComponentProps) {
       if (!items.length) feedback.success('配置校验通过');
     },
   });
-  const busy = save.isPending || publish.isPending || validate.isPending;
+  const commanding = save.isPending || publish.isPending || validate.isPending;
+  const transfer = useRuleFile({
+    form,
+    application: workspaceApp,
+    objects: directory.objects,
+    allowed: editable && can(permissions.validate),
+    creating: isAddNew,
+    blocked: commanding || loading || !!error || editor.loading,
+    ready,
+    rule: design?.rule,
+    apply: ({ number, name, source, target, rule }) => {
+      const pair = { source, target };
+      form.current?.setFieldsValue({ number, name, ...pair });
+      editor.select(pair);
+      updateDesign({ ...pair, rule });
+      setProbes([]);
+    },
+  });
+  const busy = commanding || transfer.pending;
   const group = useWorkspaceGroup(isAddNew ? props.context : undefined, busy || !editable);
   const canSimulate = ready && can(permissions.simulate) && can(permissions.sourcePage) && !!orgId;
   if (simulationOrg && (!canSimulate || simulationOrg !== orgId)) setSimulationOrg(undefined);
@@ -246,6 +265,7 @@ export default function BillConversionEditPage(props: PageComponentProps) {
               });
             },
           },
+          ...transfer.actions,
           { builtin: 'exit' },
         ]}
         sections={[
@@ -356,6 +376,7 @@ export default function BillConversionEditPage(props: PageComponentProps) {
           },
         ]}
       />
+      {transfer.input}
       {rebind && editable && !snapshot.changed && !error && design && source && target && (
         <RebindModal
           design={design}

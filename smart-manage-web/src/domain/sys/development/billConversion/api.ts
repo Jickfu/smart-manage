@@ -7,6 +7,7 @@ import type {
   PluginSpec,
   Rule,
   RuleDetail,
+  RuleFilePreview,
   RulePage,
   RuleSave,
   Simulation,
@@ -45,6 +46,13 @@ export const billConversionApi = {
   detail: (id: string, signal: AbortSignal) => post<RuleDetail>('detail', { id }, signal),
   save: (params: RuleSave) => post<RuleDetail>('save', params),
   publish: (params: { id: string; version: number }) => post<RuleDetail>('publish', params),
+  // 原文提交给严格的转换规则解析器，不能先用 JSON.parse 丢弃重复属性。
+  validateFile: (content: string) =>
+    request
+      .post<Result<RuleFilePreview>>('/sys/development/bill-conversion/validateFile', content, {
+        headers: { 'Content-Type': 'application/json' },
+      })
+      .then((response) => response.data.data),
   validate: (rule: Rule) => post<Issue[]>('validate', { rule }),
   catalog: (signal: AbortSignal) => post<PluginSpec[]>('catalog', {}, signal),
   sourcePage: (params: SourceQuery) =>

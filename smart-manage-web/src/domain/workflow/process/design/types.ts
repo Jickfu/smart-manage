@@ -1,3 +1,5 @@
+import type { ApprovalFieldHint } from '@/domain/common/bill/approvalFields';
+
 export type FieldType = 'NUMBER' | 'TEXT';
 export interface BusinessLocation {
   domainId: string;
@@ -14,7 +16,7 @@ export interface BusinessLocation {
 /** 条件编辑和试算共享字段声明，候选单据无需伪造已发布业务的功能目录信息。 */
 export type BusinessFields = Pick<
   Business,
-  'key' | 'conditionFields' | 'conditionLabels' | 'detailFields' | 'detailLabels'
+  'key' | 'conditionFields' | 'conditionLabels' | 'detailFields' | 'detailLabels' | 'fieldHints'
 >;
 
 export interface Business extends BusinessLocation {
@@ -29,6 +31,7 @@ export interface Business extends BusinessLocation {
   conditionLabels?: Record<string, string>;
   detailFields?: Record<string, Record<string, FieldType>>;
   detailLabels?: Record<string, string>;
+  fieldHints?: Record<string, ApprovalFieldHint>;
   services?: BusinessService[];
 }
 export interface ServiceParameter {

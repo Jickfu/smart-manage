@@ -79,6 +79,21 @@ async function click(label: string) {
   expect(target, label).toBeDefined();
   await act(async () => target?.click());
 }
+it('参数插入替换原选区，继续输入从替换后的光标位置开始', async () => {
+  await render(true);
+  await click('创建新版');
+  const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="表达式"]')!;
+  const start = input.value.indexOf('0.95');
+  await act(async () => {
+    input.focus();
+    input.setSelectionRange(start, start + 4);
+  });
+  await click('amount');
+  expect(input.value).toBe('multiplyRound.v1(amount, amount, 2)');
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([start + 6, start + 6]);
+});
+
 it('创建新版保留参数和用例，使用未保存的表达式试算，另存独立草稿', async () => {
   const simulate = vi
     .spyOn(appWorkspaceApi, 'simulateFormula')

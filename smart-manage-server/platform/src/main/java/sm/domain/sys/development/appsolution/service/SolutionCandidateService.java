@@ -42,7 +42,7 @@ public class SolutionCandidateService {
     public SolutionReviewVO candidateDetail(SolutionIdForm request) {
         check(request.id() != null, "请选择待审核候选");
         var entity = require(mapper.selectById(request.id()), null);
-        return result(new Decision(entity, reviewer.stored(entity)));
+        return result(tx.detail(entity, reviewer.unpack(entity.getContent())));
     }
 
     public SolutionReviewVO previewCandidate(SolutionReviewForm request) {
@@ -51,7 +51,7 @@ public class SolutionCandidateService {
         var bundle = reviewer.unpack(current == null ? reviewer.decode(request.content()) : current.getContent());
         check(current == null || bundle.digest().equals(current.getDigest()), "候选制品摘要不符，请重新选择方案包");
         // 试算含尚未保存的本地设置，不能拿试算结果核准另一份已保存草稿。
-        return reviewer.evaluate(bundle, request.settings()).view(converter.toVO(current), "", false);
+        return tx.preview(bundle, request.settings()).view(converter.toVO(current), "", false);
     }
 
     @BizLog(value = "保存应用方案候选", recordRequest = false, recordResponse = false)

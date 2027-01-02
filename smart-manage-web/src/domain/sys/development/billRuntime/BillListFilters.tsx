@@ -10,7 +10,7 @@ import BillReferenceInput from './BillReferenceInput';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   listReferenceQuery,
-  listReferenceValue,
+  useListReferenceValue,
   type ListPublication,
 } from './useListReferenceLabels';
 import BillListPlans from './BillListPlans';
@@ -74,11 +74,8 @@ interface InputProps {
 function ReferenceValues({ item, source, published, onChange }: InputProps) {
   const client = useQueryClient();
   const resolved = useQuery(listReferenceQuery(published, source, item.values));
-  const value = item.values.map((id) =>
-    resolved.isError
-      ? { id, name: '引用加载失败' }
-      : listReferenceValue(id, source, resolved.data, !published),
-  );
+  const resolve = useListReferenceValue(published);
+  const value = item.values.map((id) => resolve(id, source, resolved));
   return (
     <BillReferenceInput
       scope="LIST"

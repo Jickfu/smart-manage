@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
 import { listSources, listViewOf, withListView } from '../billRuntime/listModel';
+import { ruleInputs, type BillRule } from '../billRuntime/businessRules';
+import { bindRuleExpression, ruleColumns, sourceFields } from './ruleOptions';
 import type { BillField } from '../billRuntime/types';
 import { changeField } from './fieldChange';
 import { canCopyValue, canDefaultFrom, sameKind } from './designOptions';
@@ -117,6 +119,131 @@ const project = {
     { id: 'bizDate', name: '业务日期', type: 'DATE' },
   ],
 };
+
+it('规则的判断和各个取值分支保护引用属性，允许同类型改名、解除后移除和修复旧稿', () => {
+  const { source, target, definition, change } = sample('REFERENCE');
+  source.target = 'BILL';
+  source.objectRef = project;
+  target.type = 'DECIMAL';
+  const property = { fieldId: source.id, property: 'field:budget' };
+  const conditional: BillRule = {
+    id: 'limit',
+    name: '预算控制',
+    enabled: false,
+    targetId: target.id,
+    action: 'CHECK',
+    match: 'ALL',
+    stage: 'SAVE',
+    message: '请核对预算',
+    conditions: [{ ...property, operator: 'GT', otherId: target.id }],
+  };
+  definition.rules = [conditional];
+  expect(ruleInputs(conditional)).toEqual(new Set([source.id, target.id]));
+  const remove = { objectRef: { ...project, properties: [] } };
+  expect(change(remove)).toContain('预算控制');
+  const revised = (type: string) => ({
+    objectRef: {
+      ...project,
+      version: 2,
+      properties: [{ id: property.property, name: '项目预算', type }],
+    },
+  });
+  expect(change(revised('TEXT'))).toContain('预算控制');
+  expect(change(revised('DECIMAL'))).toHaveProperty('definition');
+
+  const expression = { kind: 'FIELD' as const, ...property };
+  const calculation: BillRule = {
+    id: 'budget',
+    name: '预算带入',
+    enabled: true,
+    targetId: target.id,
+    action: 'ASSIGN',
+    match: 'ALL',
+    conditions: [{ fieldId: source.id, operator: 'EMPTY' }],
+    whenTrue: { kind: 'LITERAL', literal: '0' },
+    whenFalse: { kind: 'FUNCTION', key: 'abs', arguments: [expression] },
+  };
+  definition.rules = [calculation];
+  expect(change(remove)).toContain('预算带入');
+  calculation.whenTrue = expression;
+  calculation.whenFalse = { kind: 'LITERAL', literal: null };
+  expect(change(remove)).toContain('预算带入');
+  source.objectRef = remove.objectRef;
+  expect(checkBindings(definition, catalog)).toContain('预算带入');
+  expect(change({ objectRef: project })).toHaveProperty('definition');
+  definition.rules = [];
+  source.objectRef = project;
+  expect(change(remove)).toHaveProperty('definition');
+});
+
+it('业务规则按实体路径查找引用属性，结构化结果仍保存稳定的属性标识', () => {
+  const { source, target, definition } = sample('REFERENCE');
+  source.target = 'BILL';
+  source.key = 'project';
+  source.objectRef = project;
+  target.type = 'DECIMAL';
+  const columns = ruleColumns(definition.entities);
+  const path = "head.project.field('budget')";
+  expect(sourceFields(columns).find((item) => item.path === path)?.field.name).toBe('预算');
+  expect(bindRuleExpression(path, columns, columns[1]!, []).value).toEqual({
+    kind: 'FIELD',
+    fieldId: source.id,
+    property: 'field:budget',
+  });
+  expect(
+    bindRuleExpression("head.project.field('missing')", columns, columns[1]!, []).error,
+  ).toContain('有效');
+});
+
+it('带连字符的属性可作为减法函数参数，方案存取保留原标识，禁止未加引号或拼接的属性路径', () => {
+  const { source, target, definition } = sample('REFERENCE');
+  source.target = 'BILL';
+  source.key = 'project';
+  source.objectRef = {
+    ...project,
+    properties: [
+      { id: 'field:budget-limit', name: '预算', type: 'DECIMAL' },
+      { id: 'field:budget_limit', name: '备用预算', type: 'DECIMAL' },
+    ],
+  };
+  target.type = 'DECIMAL';
+  const columns = ruleColumns(definition.entities);
+  const bind = (text: string) =>
+    bindRuleExpression(text, columns, columns[1]!, [
+      {
+        key: 'subtract.v1',
+        name: '相减',
+        kind: 'BUILTIN',
+        group: '数值',
+        parameters: [
+          { key: 'left', name: '被减数', type: 'DECIMAL' },
+          { key: 'right', name: '减数', type: 'DECIMAL' },
+        ],
+        returnType: 'DECIMAL',
+      },
+    ]);
+  expect(bind('head.project.field.budget-limit').error).toContain('无效');
+  expect(bind('head.project.field(budget_limit)').error).toContain('单引号');
+  expect(bind("head.project.field('budget-limit', 'budget_limit')").error).toContain('单引号');
+  const { value } = bind("subtract.v1(head.project.field( 'budget-limit' ), -2)");
+  expect(value?.arguments).toEqual([
+    { kind: 'FIELD', fieldId: source.id, property: 'field:budget-limit' },
+    { kind: 'LITERAL', literal: '-2' },
+  ]);
+  definition.rules = [
+    {
+      id: 'budget',
+      name: '核算预算',
+      enabled: true,
+      targetId: target.id,
+      action: 'ASSIGN',
+      match: 'ALL',
+      conditions: [{ fieldId: source.id, operator: 'NOT_EMPTY' }],
+      whenTrue: value,
+    },
+  ];
+  expect(decodePackage(encodePackage(definition))).toEqual(definition);
+});
 
 it('引用属性由候选过滤、列表或取值规则使用时，禁止产生悬空路径', () => {
   const { source, target, definition, view, change } = sample('REFERENCE');

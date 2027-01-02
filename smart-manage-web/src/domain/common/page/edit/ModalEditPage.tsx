@@ -8,6 +8,7 @@ import type { EditSnapshot } from './useEditSnapshot';
 import { useEditCommandAccess } from './useEditCommandAccess';
 import type { EditField } from './EditPage';
 import { EditFormFields } from './EditFormFields';
+import type { FieldGridColumns } from './fieldGridColumns';
 import type { AccessResource } from '../access/access';
 import { PermissionActions } from '../access/PermissionActions';
 import '../pageLayout.css';
@@ -32,7 +33,7 @@ interface ModalEditPageProps {
   onRetry?: () => void;
   width?: number;
   /** 普通弹框限制为两列，含整行明细的宽弹框可按容器宽度自动排布。 */
-  maxColumns?: 1 | 2 | 4;
+  maxColumns?: FieldGridColumns;
   access?: AccessResource<{ save: string }>;
 }
 

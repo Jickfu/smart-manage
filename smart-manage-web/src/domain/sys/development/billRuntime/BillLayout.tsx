@@ -8,6 +8,7 @@ import {
   RequiredDetailColumnTitle,
 } from '@/domain/common/component/EditableDetailTable';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
+import { EditSectionActions } from '@/domain/common/page/edit/EditSectionCollapse';
 import { FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { BillFieldItem, FieldTitle } from './BillFieldItem';
 import { controlLayout, controlTitle } from './controlAppearance';
@@ -27,14 +28,9 @@ interface LayoutProps {
   published?: BillVersion;
 }
 
-interface TableProps {
-  definition: BillDefinition;
-  decorate?: BillDecoration;
-  cardTitle?: string | null;
+interface TableProps extends LayoutProps {
   entity: BillEntity;
   control: BillControl;
-  editable: boolean;
-  published?: BillVersion;
   rows: FormListFieldData[];
   operations: FormListOperation;
 }
@@ -138,103 +134,105 @@ function EntryTable({
         <div className="sm-bill-panel-header">
           {cardTitle !== (control.title || entity.name) && panelTitle(control, entity.name)}
           {editable && (
-            <div className="sm-bill-entry-actions" inert={Boolean(decorate)}>
-              <EditSectionActionButton
-                disabled={rows.length >= 100}
-                onClick={() =>
-                  perform('AddRow', [{ rowIndex: rows.length }], () =>
-                    operations.add({
-                      id: undefined,
-                      values: formValuesFor(
-                        entity,
-                        undefined,
-                        form.getFieldValue('bizDate'),
-                        definition,
-                      ),
-                    }),
-                  )
-                }
-              >
-                新增
-              </EditSectionActionButton>
-              <EditSectionActionButton
-                disabled={!selectedRows.length || rows.length + selectedRows.length > 100}
-                onClick={() => {
-                  // 先按现有顺序读出快照，再统一追加到最后一个选中行之后。不能复制行主键。
-                  const defaults = formValuesFor(
-                    entity,
-                    undefined,
-                    form.getFieldValue('bizDate'),
-                    definition,
-                  );
-                  const copies = selectedRows.map((row) => {
-                    const values = form.getFieldValue([
-                      'entries',
-                      entity.key,
-                      row.name,
-                      'values',
-                    ]) as Record<string, unknown>;
-                    return Object.fromEntries(
-                      entity.fields.map((field) => {
-                        const state = fieldState(field, entity, values);
-                        const source = state.hidden || state.readOnly ? defaults : values;
-                        return [field.key, structuredClone(source[field.key])];
+            <EditSectionActions>
+              <div className="sm-bill-entry-actions" inert={Boolean(decorate)}>
+                <EditSectionActionButton
+                  disabled={rows.length >= 100}
+                  onClick={() =>
+                    perform('AddRow', [{ rowIndex: rows.length }], () =>
+                      operations.add({
+                        id: undefined,
+                        values: formValuesFor(
+                          entity,
+                          undefined,
+                          form.getFieldValue('bizDate'),
+                          definition,
+                        ),
                       }),
+                    )
+                  }
+                >
+                  新增
+                </EditSectionActionButton>
+                <EditSectionActionButton
+                  disabled={!selectedRows.length || rows.length + selectedRows.length > 100}
+                  onClick={() => {
+                    // 先按现有顺序读出快照，再统一追加到最后一个选中行之后。不能复制行主键。
+                    const defaults = formValuesFor(
+                      entity,
+                      undefined,
+                      form.getFieldValue('bizDate'),
+                      definition,
                     );
-                  });
-                  const after = selectedRows.at(-1)!.name + 1;
-                  perform(
-                    'CopyRow',
-                    selectedRows.map((row, offset) => ({
-                      rowIndex: row.name,
-                      targetIndex: after + offset,
-                    })),
-                    () =>
-                      copies.forEach((values, offset) =>
-                        operations.add({ id: undefined, values }, after + offset),
-                      ),
-                  );
-                }}
-              >
-                复制
-              </EditSectionActionButton>
-              <EditSectionActionButton
-                disabled={current === undefined || current === 0}
-                onClick={() => {
-                  move(-1);
-                }}
-              >
-                上移
-              </EditSectionActionButton>
-              <EditSectionActionButton
-                disabled={current === undefined || current === rows.length - 1}
-                onClick={() => {
-                  move(1);
-                }}
-              >
-                下移
-              </EditSectionActionButton>
-              <EditSectionActionButton
-                danger
-                disabled={!selectedRows.length || deleteBlocked}
-                title={deleteBlocked ? '行内包含无权修改的字段，不能删除已有行' : undefined}
-                onClick={() => {
-                  perform(
-                    'DeleteRow',
-                    selectedRows.map((row) => ({
-                      rowIndex: row.name,
-                      snapshot: form.getFieldValue(['entries', entity.key, row.name, 'values']),
-                    })),
-                    () => {
-                      operations.remove(selectedRows.map((row) => row.name));
-                      setSelected([]);
-                    },
-                  );
-                }}
-              >
-                删除
-              </EditSectionActionButton>
-            </div>
+                    const copies = selectedRows.map((row) => {
+                      const values = form.getFieldValue([
+                        'entries',
+                        entity.key,
+                        row.name,
+                        'values',
+                      ]) as Record<string, unknown>;
+                      return Object.fromEntries(
+                        entity.fields.map((field) => {
+                          const state = fieldState(field, entity, values);
+                          const source = state.hidden || state.readOnly ? defaults : values;
+                          return [field.key, structuredClone(source[field.key])];
+                        }),
+                      );
+                    });
+                    const after = selectedRows.at(-1)!.name + 1;
+                    perform(
+                      'CopyRow',
+                      selectedRows.map((row, offset) => ({
+                        rowIndex: row.name,
+                        targetIndex: after + offset,
+                      })),
+                      () =>
+                        copies.forEach((values, offset) =>
+                          operations.add({ id: undefined, values }, after + offset),
+                        ),
+                    );
+                  }}
+                >
+                  复制
+                </EditSectionActionButton>
+                <EditSectionActionButton
+                  disabled={current === undefined || current === 0}
+                  onClick={() => {
+                    move(-1);
+                  }}
+                >
+                  上移
+                </EditSectionActionButton>
+                <EditSectionActionButton
+                  disabled={current === undefined || current === rows.length - 1}
+                  onClick={() => {
+                    move(1);
+                  }}
+                >
+                  下移
+                </EditSectionActionButton>
+                <EditSectionActionButton
+                  danger
+                  disabled={!selectedRows.length || deleteBlocked}
+                  title={deleteBlocked ? '行内包含无权修改的字段，不能删除已有行' : undefined}
+                  onClick={() => {
+                    perform(
+                      'DeleteRow',
+                      selectedRows.map((row) => ({
+                        rowIndex: row.name,
+                        snapshot: form.getFieldValue(['entries', entity.key, row.name, 'values']),
+                      })),
+                      () => {
+                        operations.remove(selectedRows.map((row) => row.name));
+                        setSelected([]);
+                      },
+                    );
+                  }}
+                >
+                  删除
+                </EditSectionActionButton>
+              </div>
+            </EditSectionActions>
           )}
         </div>
       )}
@@ -276,7 +274,14 @@ export function BillLayout({
         {(control.children ?? []).map((child) => (
           <BillLayout
             key={child.id}
-            cardTitle={control.type === 'Card' ? control.title : undefined}
+            // 单子伸缩容器只调整布局，不能让同名面板再次输出卡片标题。
+            cardTitle={
+              control.type === 'Card'
+                ? control.title
+                : control.children?.length === 1
+                  ? cardTitle
+                  : undefined
+            }
             decorate={decorate}
             control={child}
             definition={definition}

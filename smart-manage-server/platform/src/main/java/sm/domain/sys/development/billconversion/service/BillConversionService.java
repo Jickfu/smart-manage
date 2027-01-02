@@ -12,6 +12,7 @@ import sm.domain.sys.development.billconversion.converter.BillConversionConverte
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionFileForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -19,6 +20,7 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.vo.ConversionFileVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPageVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
@@ -78,6 +80,11 @@ public class BillConversionService {
 
     public List<ConversionIssueVO> validate(ConversionValidateForm request) {
         return tx.validate(request.rule());
+    }
+
+    public ConversionFileVO validateFile(ConversionFileForm request) {
+        ConversionWriter.checkIdentity(request.number(), request.name());
+        return tx.validateFile(request);
     }
 
     public BillPage sourcePage(ConversionSourceForm request) {

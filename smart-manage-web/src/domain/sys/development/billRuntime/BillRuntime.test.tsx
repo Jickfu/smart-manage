@@ -17,7 +17,7 @@ import { attachmentArea, designIndex, newDefinition } from '../billDesign/model'
 import Canvas from '../billDesign/Canvas';
 import { createBillFormRules } from './billFormRules';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
-import { listSources } from './listModel';
+import { listSources, listViewOf } from './listModel';
 import { listReferenceQuery } from './useListReferenceLabels';
 import { createReferenceResolver } from './referenceResolution';
 import type { BillDefinition, BillRecord, PublishedBill } from './types';
@@ -40,7 +40,12 @@ vi.mock('./api', () => ({
     setEnabled: vi.fn(),
   },
 }));
-const feedback = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }));
+const feedback = vi.hoisted(() => ({
+  success: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+  fromError: vi.fn(),
+}));
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => feedback,
@@ -402,6 +407,51 @@ it.each([
   },
 );
 
+function editButtonLabels() {
+  return Array.from(container.querySelectorAll('.sm-edit-header-actions button'), (item) =>
+    item.textContent?.replace(/\s/g, ''),
+  );
+}
+
+it('预览与真实表单保持配置顺序，预览只执行本地校验，真实命令按授权展示', async () => {
+  const configured: BillDefinition = {
+    ...definition,
+    commands: [
+      { id: 'send', operation: 'submit', name: '发起审批', positions: ['edit'] },
+      { id: 'inspect', operation: 'validate', name: '检查申请', positions: ['edit'] },
+      { id: 'trim', operation: 'custom', name: '整理文本', icon: 'edit', positions: ['edit'] },
+      { id: 'draft', operation: 'save', name: '保存申请', positions: ['edit'] },
+      { id: 'remove', operation: 'delete', name: '只在列表显示', positions: ['list'] },
+    ],
+  };
+  const exit = vi.fn();
+  await render(<BillPreview definition={configured} onExit={exit} />);
+  expect(editButtonLabels()).toEqual(['发起审批', '检查申请', '整理文本', '保存申请', '退出']);
+  expect(button('整理文本')?.querySelector('svg')).not.toBeNull();
+  expect(button('校验表单')).toBeUndefined();
+  await fill('values_subject', '出差计划');
+  await click('发起审批');
+  await click('整理文本');
+  await click('保存申请');
+  await click('检查申请');
+  expect(feedback.info).toHaveBeenCalledTimes(3);
+  expect(feedback.success).toHaveBeenCalledWith('表单校验通过');
+  await click('退出');
+  expect(exit).toHaveBeenCalledOnce();
+  for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
+
+  cacheDefinition({
+    ...published,
+    definition: configured,
+    permissions: ['listPage', 'detail', 'save'],
+  });
+  await renderEditor(OperationType.ADDNEW);
+  expect(editButtonLabels()).toEqual(['检查申请', '保存申请', '退出']);
+  await fill('values_subject', '正式申请');
+  await click('保存申请');
+  expect(billApi.save).toHaveBeenCalledOnce();
+});
+
 it('按钮复用原生校验和保存，自定义操作只提交已保存记录的身份与版本', async () => {
   const configured: BillDefinition = {
     ...definition,
@@ -432,6 +482,14 @@ it('按钮复用原生校验和保存，自定义操作只提交已保存记录�
   });
   vi.mocked(billApi.execute).mockResolvedValue(detail.id);
   await renderEditor(OperationType.EDIT);
+  expect(editButtonLabels().slice(0, 5)).toEqual([
+    '保存申请',
+    '提交',
+    '检查申请',
+    '整理文本',
+    '仅北京可用',
+  ]);
+  expect(editButtonLabels().at(-1)).toBe('退出');
   expect(button('保存')).toBeUndefined();
   expect(button('未授权操作')).toBeUndefined();
   expect(button('仅北京可用')?.disabled).toBe(true);
@@ -682,6 +740,91 @@ it('反写后后台页签重新激活时才读取源单，保留本地编辑和�
   await click('保存');
   expect(billApi.save).toHaveBeenCalledWith(expect.objectContaining({ version: 3 }));
 });
+
+it.each(['预览', '编辑'])('%s表单提示当前版本的文本上下限，超长输入保留供修改', async (mode) => {
+  const model = structuredClone(definition);
+  model.plugins = [];
+  model.entities[0]!.fields[0]!.maxLength = 800;
+  model.entities[0]!.fields[1]!.maxLength = 120;
+  model.entities[0]!.fields[1]!.rules = { minLength: 5 };
+  if (mode === '预览') await render(<BillPreview definition={model} />);
+  else {
+    cacheDefinition({ ...published, definition: model });
+    await renderEditor(OperationType.EDIT);
+  }
+  const overLimit = '验'.repeat(801);
+  await fill('values_subject', overLimit);
+  await fill('values_reason', '说明');
+  await click(mode === '预览' ? '校验表单' : '保存');
+  expect(container.textContent).toContain('最多填写 800 个字符');
+  expect(container.textContent).toContain('需填写 5 至 120 个字符');
+  expect(input('values_subject').value).toBe(overLimit);
+  expect(billApi.save).not.toHaveBeenCalled();
+  if (mode === '编辑') {
+    const subject = '验'.repeat(800);
+    const reason = '已补充说明';
+    await fill('values_subject', subject);
+    await fill('values_reason', reason);
+    await click('保存');
+    expect(billApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({ values: expect.objectContaining({ subject, reason }) }),
+    );
+  }
+});
+
+it.each([
+  {
+    minCount: 3,
+    maxCount: 4,
+    message: '需选择 3 至 4 项',
+    toggle: 'bus',
+    expected: ['rail', 'air', 'bus'],
+  },
+  { minCount: 0, maxCount: 1, message: '最多选择 1 项', toggle: 'air', expected: ['rail'] },
+])(
+  '多选超出范围时提示“$message”，修正后可保存',
+  async ({ minCount, maxCount, message, toggle, expected }) => {
+    const model = structuredClone(definition);
+    model.entities[0]!.fields.push({
+      id: 'transport',
+      key: 'transport',
+      name: '交通方式',
+      type: 'MULTI_ENUM',
+      options: [
+        { value: 'rail', label: '高铁' },
+        { value: 'air', label: '飞机' },
+        { value: 'bus', label: '客车' },
+        { value: 'ship', label: '轮船' },
+      ],
+      rules: { minCount, maxCount },
+    });
+    model.layout.children![0]!.children!.push({
+      type: 'Field',
+      id: 'transportCtl',
+      fieldId: 'transport',
+      input: { presentation: 'inline' },
+    });
+    cacheDefinition({ ...published, definition: model });
+    await renderEditor(OperationType.ADDNEW);
+    await fill('values_subject', '交通安排');
+    const choose = (value: string) =>
+      act(async () =>
+        container
+          .querySelector<HTMLInputElement>(`input[type="checkbox"][value="${value}"]`)!
+          .click(),
+      );
+    await choose('rail');
+    await choose('air');
+    await click('保存');
+    expect(container.textContent).toContain('交通方式' + message);
+    expect(billApi.save).not.toHaveBeenCalled();
+    await choose(toggle);
+    await click('保存');
+    expect(billApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({ values: expect.objectContaining({ transport: expected }) }),
+    );
+  },
+);
 
 it('文本校验与保存共用空值语义，历史不换行空格保留，可选空白不触发最短长度', async () => {
   const model = structuredClone(definition);
@@ -1911,8 +2054,118 @@ it('资料预览从空白新增切到编辑时补充锁定的编码，已有手�
   for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
 });
 
+function copyReferencePreview() {
+  const model = referenceDefinition();
+  const fields = model.entities[0]!.fields;
+  const source = fields[2]!;
+  source.rules = { display: 'number' };
+  fields[3] = { ...source, id: 'flight', key: 'flight', name: '归属项目' };
+  fields[1]!.rules!.defaultFieldId = 'flight';
+  model.plugins = [
+    {
+      id: 'mirror',
+      key: 'copyValue',
+      event: 'form.change',
+      enabled: true,
+      bindings: { source: 'applicant', target: 'flight' },
+    },
+  ];
+  return model;
+}
+
+async function chooseSamples(title: string, numbers: string[], multiple = false) {
+  await act(async () =>
+    container.querySelector<HTMLElement>('button[aria-label="选择' + title + '"]')!.click(),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  for (const number of numbers) {
+    const row = Array.from(dialog.querySelectorAll('tr')).find((entry) =>
+      Array.from(entry.cells).some((cell) => cell.textContent === number),
+    )!;
+    await act(async () => {
+      if (multiple) row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+      else row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+  }
+  if (multiple)
+    await act(async () =>
+      Array.from(dialog.querySelectorAll('button'))
+        .find((item) => item.textContent?.replace(/\s/g, '') === '确定')!
+        .click(),
+    );
+}
+
+it('预览改选规则示例时，同源引用按目标属性带出，清空后同步清除', async () => {
+  const model = copyReferencePreview();
+  const source = model.entities[0]!.fields[2]!;
+  source.objectRef = { ...source.objectRef!, properties: [] };
+  model.rules = [
+    {
+      id: 'priority',
+      name: '特殊项目必填主题',
+      enabled: true,
+      targetId: 'subject',
+      action: 'REQUIRED',
+      stage: 'SUBMIT',
+      match: 'ALL',
+      conditions: [{ fieldId: 'applicant', property: 'number', operator: 'EQ', literal: 'HOTEL' }],
+    },
+  ];
+  await render(<BillPreview definition={model} />);
+  await chooseSamples('项目', ['001']);
+  expect(input('values_reason').value).toBe('示例目的地');
+  await chooseSamples('项目', ['HOTEL']);
+  expect(input('values_flight').value).toBe('HOTEL');
+  expect(input('values_reason').value).toBe('示例目的地（HOTEL）');
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="清空选择"]')!.click(),
+  );
+  expect(input('values_flight').value).toBe('');
+  expect(input('values_reason').value).toBe('');
+  for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
+});
+
+it.each(['BILL', 'USER'] as const)(
+  '多选 %s 预览可满足选择下限，复制标识、切换列表和筛选时保留显示编码',
+  async (target) => {
+    const model = copyReferencePreview();
+    const fields = model.entities[0]!.fields;
+    fields[1]!.rules = {};
+    fields[2]!.type = fields[3]!.type = 'MULTI_REFERENCE';
+    if (target === 'USER') {
+      for (const field of fields.slice(2, 4)) {
+        field.target = target;
+        delete field.objectRef;
+      }
+    }
+    fields[2]!.rules = { display: 'number', minCount: 3 };
+    model.listView = { ...listViewOf(model), common: ['flight'] };
+    await render(<BillPreview definition={model} />);
+    await fill('values_subject', '三项立项');
+    await chooseSamples('项目', ['003', '001', '002'], true);
+    await click('校验表单');
+    expect(feedback.success).toHaveBeenCalledWith('表单校验通过');
+    await act(async () =>
+      container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[3]!.click(),
+    );
+    const table = container.querySelector('[data-mode="list"]')!;
+    expect(table.textContent).toContain('003、001、002');
+    expect(table.textContent).not.toContain('preview-');
+    await click('展开过滤');
+    await chooseSamples('归属项目', ['003'], true);
+    await click('收起过滤');
+    expect(table.textContent).not.toContain('引用已失效');
+    expect(table.textContent).toContain('归属项目：003');
+    for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
+  },
+);
+
 it('设计预览共用表单和列表列，切换模式无需请求运行时接口', async () => {
   await render(<BillPreview definition={definition} />);
+  expect(editButtonLabels()).toEqual(['保存', '提交']);
   await fill('values_subject', '预览主题');
   expect(input('values_reason').value).toBe('预览主题');
   await click('校验表单');
@@ -1930,9 +2183,17 @@ it('设计预览共用表单和列表列，切换模式无需请求运行时接�
   await switchMode(3);
   expect(container.textContent).toContain('预览主题');
   expect(container.textContent).toContain('PREVIEW-001');
+  const width = container.querySelector<HTMLInputElement>('input[aria-label="预览宽度"]')!;
+  await act(async () => {
+    width.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLElement>('[title="480 px"]')!.click());
   await click('载入示例');
-  await switchMode(3);
+  expect(container.querySelector('[data-mode="list"][data-width="480"]')).not.toBeNull();
   expect(container.textContent).toContain('示例申请人');
+  await click('重置');
+  expect(container.querySelector('[data-mode="add"][data-width="480"]')).not.toBeNull();
+  expect(input('values_subject').value).toBe('');
   for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
 });
 

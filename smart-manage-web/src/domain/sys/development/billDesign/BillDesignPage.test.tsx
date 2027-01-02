@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseJsonFile } from '@/test/chooseJsonFile';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { App, ConfigProvider } from 'antd';
@@ -15,6 +16,7 @@ import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billDesignAccess } from './permissions';
 import { newDefinition } from './model';
+import { encodePackage } from './transfer';
 import { billDesignApi } from './api';
 import { templateApi, type BillTemplate } from './templateApi';
 import type { BillDesignDetail } from './types';
@@ -435,6 +437,43 @@ it('根属性可设置业务能力，整单附件位于大纲与画布末尾，�
   expect(host.querySelector('.sm-bd-canvas')!.textContent).not.toContain('示例材料.pdf');
 });
 
+it('画布、大纲与属性共用按钮名和顺序，停用按钮后不留下无效选中项', async () => {
+  detail.definition.operations.push('submit');
+  detail.definition.commands = [
+    {
+      id: 'check',
+      name: '检查申请',
+      operation: 'validate',
+      icon: 'check',
+      enabled: true,
+      positions: ['edit'],
+    },
+    { id: 'draft', name: '保存申请', operation: 'save', enabled: true, positions: ['edit'] },
+  ];
+  await open();
+  const bar = host.querySelector('.sm-bd-canvas .sm-edit-header-actions')!;
+  const labels = () => Array.from(bar.querySelectorAll('button'), (element) => element.textContent);
+  expect(labels()).toEqual(['检查申请', '保存申请', '提交', '退出']);
+  expect(button('检查申请', bar).querySelector('svg')).not.toBeNull();
+  await act(async () => button('检查申请', bar).click());
+  expect(host.querySelector('.sm-bd-outline')!.textContent).toContain('检查申请保存申请提交退出');
+  expect(host.querySelector('.sm-bd-path')!.textContent).toContain('操作栏检查申请');
+  expect(host.querySelector('.sm-bd-property-head')!.textContent).toBe('检查申请');
+  await command('配置操作');
+  const focused = document.querySelector<HTMLElement>('.sm-bd-binding[data-focused="true"]')!;
+  expect(focused.querySelector<HTMLInputElement>('[aria-label="操作编码"]')!.value).toBe('check');
+  await act(async () =>
+    focused.querySelector<HTMLButtonElement>('[aria-label="启用按钮"]')!.click(),
+  );
+  await command('确定');
+  expect(labels()).toEqual(['保存申请', '提交', '退出']);
+  expect(host.querySelector('.sm-bd-property-head')!.textContent).toBe('操作栏');
+  await command('撤销');
+  expect(labels()).toEqual(['检查申请', '保存申请', '提交', '退出']);
+  expect(host.querySelector('.sm-bd-property-head')!.textContent).toBe('检查申请');
+  expect(billDesignApi.save).not.toHaveBeenCalled();
+});
+
 it('提交时可启用审批，停用提交会同时清除审批设置', async () => {
   await open();
   act(() => button('操作').click());
@@ -486,6 +525,65 @@ it('从工具箱拖入字段后可撤销和重做，并恢复对应属性面板'
   act(() => button('重做').click());
   expect(host.querySelector('.sm-bd-field')).not.toBeNull();
   expect(host.querySelector('input[aria-label="字段名称"]')).not.toBeNull();
+});
+
+async function openSplitDialog() {
+  await open();
+  for (const tool of ['文本', '日期']) {
+    act(() => host.querySelector<HTMLElement>('.sm-bd-block')!.click());
+    act(() => button(tool).click());
+  }
+  await command('调整布局');
+  return document.querySelector('[role="dialog"]')!;
+}
+
+it('调整布局弹框内的撤销快捷键不修改底层画布，关闭后画布仍可撤销', async () => {
+  const dialog = await openSplitDialog();
+  function undo(target: HTMLElement) {
+    act(() => {
+      target.focus();
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, key: 'z', ctrlKey: true }),
+      );
+    });
+  }
+  const cancel = button('取消', dialog);
+  undo(cancel);
+  expect(host.querySelectorAll('.sm-bd-field')).toHaveLength(2);
+  expect(button('确定', dialog).disabled).toBe(false);
+  act(() => cancel.click());
+  undo(host.querySelector<HTMLElement>('.sm-bd-block')!);
+  expect(host.querySelectorAll('.sm-bd-field')).toHaveLength(1);
+});
+
+it('确认拆分字段面板后，单次撤销和重做恢复字段归属与选中面板', async () => {
+  const dialog = await openSplitDialog();
+  const selectAll = dialog.querySelector<HTMLInputElement>('.sm-bd-arrange-title input')!;
+  act(() => selectAll.click());
+  expect(button('确定', dialog).disabled).toBe(true);
+  expect(dialog.textContent).toContain('至少保留一个字段');
+  act(() => dialog.querySelector<HTMLInputElement>('.sm-bd-arrange-items input')!.click());
+  expect(button('确定', dialog).disabled).toBe(false);
+  const panels = () =>
+    Array.from(host.querySelectorAll('.sm-bd-block'), (panel) =>
+      Array.from(
+        panel.querySelectorAll<HTMLElement>('.sm-bd-field'),
+        (field) => field.dataset.control,
+      ),
+    );
+  const [first, second] = panels()[0]!;
+  fill(dialog.querySelector<HTMLInputElement>('[aria-label="新容器名称"]')!, '时间信息');
+  act(() => button('确定', dialog).click());
+  expect(panels()).toEqual([[first], [second]]);
+  expect(host.querySelector('.sm-bd-path')?.textContent).toContain('时间信息');
+  act(() => button('撤销').click());
+  expect(panels()).toEqual([[first, second]]);
+  expect(
+    host.querySelector<HTMLElement>('.sm-bd-field[data-selected="true"]')?.dataset.control,
+  ).toBe(second);
+  act(() => button('重做').click());
+  expect(panels()).toEqual([[first], [second]]);
+  expect(host.querySelector('.sm-bd-path')?.textContent).toContain('时间信息');
 });
 
 it('调整字段并保存后按保存版本预检和发布，同时刷新业务对象目录及引用版本', async () => {
@@ -668,6 +766,57 @@ it('已有出差类型改为保存必填，回填绑定明确编码，撤销与�
   });
 });
 
+it('导入资料时指出错误的字段布局面板、属性和允许列数，保留当前设计', async () => {
+  const device = newDefinition('demo.office', 'device', '设备', 't_demo_device', {
+    structure: 'FLAT',
+    scope: 'GLOBAL',
+  });
+  const panel = device.layout.children![0]!;
+  await open();
+  await chooseJsonFile(host, encodePackage(device).replace('"maxColumns": 4', '"maxColumns": 5'));
+  await waitForText('字段布局面板（' + panel.id + '）的最大列数 maxColumns 只能是 1、2、3、4');
+  expect(button('载入设计器', document)).toBeUndefined();
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!.value).toBe(
+    detail.name,
+  );
+});
+
+it('导入同编码设计时预告清除消失的字段回填，保留被扩容的同类型字段回填', async () => {
+  const section = detail.definition.entities[0]!;
+  const panel = detail.definition.layout.children![0]!;
+  const subject = {
+    id: 'subject',
+    key: 'subject',
+    column: 'subject',
+    name: '事由',
+    type: 'TEXT' as const,
+  };
+  section.fields.push(subject);
+  panel.children!.push({ id: 'subjectCtl', type: 'Field', fieldId: subject.id });
+  detail.installed = structuredClone(detail.definition);
+  detail.publishedVersion = 1;
+  section.fields[0]!.required = true;
+  const imported = structuredClone(detail.definition);
+  imported.entities[0]!.fields[0]!.maxLength = 500;
+  section.fields.push({ id: 'memo', key: 'memo', column: 'memo', type: 'TEXT', name: '备注' });
+  panel.children!.push({ id: 'memoCtl', type: 'Field', fieldId: 'memo' });
+  const kept = { fieldId: 'subject', mode: 'FIXED' as const, value: '审批出差' };
+  detail.fills = [kept, { fieldId: 'memo', mode: 'FIXED', value: '已报备' }];
+  vi.mocked(billDesignApi.save).mockImplementation(async ({ definition, fills }) => ({
+    ...detail,
+    definition,
+    fills,
+    version: 1,
+  }));
+  await open();
+  await chooseJsonFile(host, encodePackage(imported));
+  await waitForText('保存后将清除 1 项不再适用的存量回填配置');
+  expect(document.body.textContent).toContain('将保留 1 项本地存量回填配置');
+  await command('载入设计器');
+  await command('保存草稿');
+  expect(vi.mocked(billDesignApi.save).mock.calls[0]?.[0].fills).toEqual([kept]);
+});
+
 it('历史版本合入只默认选取安全的显示变化，先预览再保存修正稿，不发布', async () => {
   detail.installed = structuredClone(detail.definition);
   detail.publishedVersion = 3;
@@ -823,6 +972,7 @@ it('原请求重试成功时重新读取最新草稿，不回写重放的旧版�
   const publish = vi
     .mocked(billDesignApi.publish)
     .mockRejectedValueOnce(new ApiError({ source: 'TIMEOUT', message: '响应超时' }))
+    .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 100409, message: '请求锁冲突' }))
     .mockResolvedValue({ ...detail, version: 1, publishedVersion: 1 });
   vi.mocked(billDesignApi.receipt).mockResolvedValue(null);
   await open();
@@ -830,6 +980,13 @@ it('原请求重试成功时重新读取最新草稿，不回写重放的旧版�
   await waitForText('修改标题');
   await command('发布');
   await waitForText('未取得执行结果');
+  await command('重试原请求');
+  await vi.waitFor(async () => {
+    await act(tick);
+    expect(billDesignApi.receipt).toHaveBeenCalledTimes(2);
+    expect(button('核对回执', document).disabled).toBe(false);
+  });
+  expect(document.body.textContent).not.toContain('本次发布未执行');
   const fresh = {
     ...detail,
     definition: { ...detail.definition, name: '差旅申请（已修订）' },
@@ -840,6 +997,7 @@ it('原请求重试成功时重新读取最新草稿，不回写重放的旧版�
   await command('重试原请求');
   await waitForText('已发布 V1');
   expect(publish.mock.calls[0]![0]).toEqual(publish.mock.calls[1]![0]);
+  expect(publish.mock.calls[0]![0]).toEqual(publish.mock.calls[2]![0]);
   expect(host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!.value).toBe(
     fresh.definition.name,
   );

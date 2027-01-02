@@ -222,6 +222,40 @@ it('试算按选中节点传样例，输出为纯文本，输入变化即清空�
   expect(document.querySelector('pre')).toBeNull();
   expect(JSON.stringify(model)).toBe(initial);
 });
+it('模拟匹配按字段提示选择枚举标签并提交编码，清空后不再传该样例', async () => {
+  const source: Business = {
+    ...business,
+    conditionFields: { leaveType: 'TEXT', billId: 'TEXT' },
+    conditionLabels: { leaveType: '请假类型', billId: '单据ID' },
+    fieldHints: {
+      leaveType: { kind: 'ENUM', options: [{ label: '年假', value: 'ANNUAL', disabled: false }] },
+      billId: { kind: 'REFERENCE', options: [] },
+    },
+  };
+  client.setQueryData(designKeys.businesses, [source]);
+  request.post.mockResolvedValue({ data: { data: { matched: false, reason: '未命中' } } });
+  render(<MatchSimulation selected={selected} onClose={vi.fn()} />);
+  expect(document.querySelector('[aria-label="请填写当前环境的本地 ID"]')).not.toBeNull();
+  const select = document.querySelector<HTMLInputElement>('input[aria-label="单据 · 请假类型"]')!;
+  await act(async () => {
+    select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLElement>('[title="年假"]')!.click());
+  await run('检查匹配');
+  expect(request.post).toHaveBeenLastCalledWith('/workflow/process/management/simulate', {
+    businessType: business.key,
+    orgId: '20',
+    variables: { leaveType: 'ANNUAL' },
+  });
+  act(() => document.querySelector<HTMLElement>('[aria-label="清空单据 · 请假类型"]')!.click());
+  await run('检查匹配');
+  expect(request.post).toHaveBeenLastCalledWith('/workflow/process/management/simulate', {
+    businessType: business.key,
+    orgId: '20',
+    variables: {},
+  });
+});
+
 it('普通用户仅用当前组织模拟，覆盖无权查看上级详情、最高优先级冲突和实际命中版本', async () => {
   request.post
     .mockResolvedValueOnce({ data: { data: { matched: true, reason: '已匹配上级方案' } } })

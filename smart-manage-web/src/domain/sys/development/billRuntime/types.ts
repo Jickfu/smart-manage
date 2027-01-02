@@ -1,4 +1,5 @@
 import type { BusinessAttachment } from '../../../common/attachment/types';
+import type { FieldGridColumns } from '@/domain/common/page/edit/fieldGridColumns';
 import type { BillNumbering } from './numbering';
 import type { BillRule } from './businessRules';
 import type { BillFieldRules } from './fieldTypes';
@@ -91,7 +92,7 @@ export interface BillControl {
   grow?: number | null;
   justify?: 'start' | 'center' | 'end' | 'space-between' | null;
   align?: 'start' | 'center' | 'end' | 'stretch' | null;
-  maxColumns?: 1 | 2 | 4 | null;
+  maxColumns?: FieldGridColumns | null;
   columnSpan?: 2 | 3 | null;
   fullWidth?: boolean | null;
   multiline?: boolean | null;

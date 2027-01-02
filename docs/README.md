@@ -168,6 +168,10 @@
 - [请假申请](../smart-manage-server/domains/demo/docs/office/leave.md)
 - [可导入的差旅单据样板](../smart-manage-server/domains/demo/docs/office/bill-examples.md)
 
+设备维修应用（repair）
+
+- [从空应用配置设备报修、审批派工和维修费用统计](../smart-manage-server/domains/demo/docs/repair/repair.md)
+
 ### 工作流领域（workflow）
 
 - [流程设计与流程管理](../smart-manage-server/domains/workflow/docs/process/design.md)

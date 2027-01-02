@@ -33,41 +33,64 @@ function exampleValue(
   }
 }
 
+interface ExampleKey {
+  id: string;
+  number: string;
+  name?: string;
+}
+const firstExample = { id: 'preview', number: '001' };
+
 export function sampleReference(
   field: BillField,
   today: string = beijingNow().format(DATE_FORMAT),
+  example: ExampleKey = firstExample,
 ) {
+  const { id, number } = example;
+  const suffix = id === firstExample.id ? '' : '（' + number + '）';
+  const name =
+    example.name ??
+    (field.target === 'BILL' && !field.objectRef?.nameFieldId
+      ? number
+      : '示例' + field.name + suffix);
   const properties = Object.fromEntries(
     (field.objectRef?.properties ?? []).map((property) => {
       if (property.id === 'billStatus') return [property.id, StandardBillStatus.SAVED];
+      if (property.id === 'field:' + field.objectRef?.nameFieldId) return [property.id, name];
       const value =
-        property.type === 'ENUM' ? '示例' + property.name : exampleValue(property, today);
+        property.type === 'ENUM' || property.type === 'TEXT'
+          ? '示例' + property.name + suffix
+          : exampleValue(property, today);
       return [property.id, String(value ?? '')];
     }),
   );
-  return {
-    id: 'preview',
-    name: field.target === 'BILL' && !field.objectRef?.nameFieldId ? '001' : '示例' + field.name,
-    number: '001',
-    properties,
-  };
+  return { id, name, number, properties };
 }
 
-/** 仅从当前草稿生成可用于验证条件的引用示例，预览不查业务资料。 */
-export function ruleReferenceExamples(definition: BillDefinition) {
-  const fields = new Map(
-    definition.entities.flatMap((entity) =>
-      entity.fields.filter(isReference).map((field) => [field.id, field] as const),
-    ),
-  );
-  const examples = new Map<string, BillOption[]>();
+/** 同一来源的引用复制只传标识。按业务对象或资料分类共享样例，名称和带出属性按目标引用设置生成。 */
+export function ruleReferenceExamples(
+  definition: BillDefinition,
+  today = beijingNow().format(DATE_FORMAT),
+) {
+  const fields = definition.entities.flatMap((entity) => entity.fields.filter(isReference));
+  const objects = new Map<string, ExampleKey[]>();
+  const choices = new Map<string, ExampleKey[]>();
+  for (const field of fields) {
+    const source = JSON.stringify([
+      field.target ?? field.type,
+      field.objectRef?.objectKey,
+      field.category,
+    ]);
+    const group = objects.get(source) ?? [firstExample];
+    objects.set(source, group);
+    choices.set(field.id, group);
+  }
   for (const rule of definition.rules ?? []) {
     if (!rule.enabled) continue;
     for (const test of rule.conditions) {
-      const field = fields.get(test.fieldId);
+      const group = choices.get(test.fieldId);
       const { property, literal } = test;
       if (
-        !field ||
+        !group ||
         test.otherId ||
         (test.operator !== 'EQ' && test.operator !== 'NE') ||
         (property !== 'number' && property !== 'name') ||
@@ -75,18 +98,30 @@ export function ruleReferenceExamples(definition: BillDefinition) {
         !literal
       )
         continue;
-      const choices: BillOption[] = examples.get(field.id) ?? [sampleReference(field)];
-      if (choices.some((item) => item[property] === literal)) continue;
-      choices.push({
-        ...choices[0]!,
+      if (group.some((item) => item[property] === literal)) continue;
+      group.push({
         id: 'preview-' + property + '-' + literal,
-        number: property === 'number' ? literal : 'EX' + choices.length,
-        name: property === 'name' ? literal : '示例' + field.name + '（' + literal + '）',
+        number: property === 'number' ? literal : 'EX' + group.length,
+        name: property === 'name' ? literal : undefined,
       });
-      examples.set(field.id, choices);
     }
   }
-  return examples;
+  // 至少可改选一次，并能在不查询业务资料的情况下验证多选下限。
+  for (const field of fields) {
+    const group = choices.get(field.id)!;
+    const count = Math.min(100, Math.max(2, field.rules?.minCount ?? 0));
+    for (let index = 2; group.length < count; index++) {
+      const number = String(index).padStart(3, '0');
+      if (!group.some((item) => item.number === number))
+        group.push({ id: 'preview-' + number, number });
+    }
+  }
+  return new Map(
+    fields.map((field) => [
+      field.id,
+      choices.get(field.id)!.map((example) => sampleReference(field, today, example)),
+    ]),
+  );
 }
 
 export function referenceExamplePage(
