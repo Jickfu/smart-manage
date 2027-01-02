@@ -104,7 +104,7 @@ class SolutionCandidatePostgresTests {
 
     private void evidence(String evidence, List<String> issues, SolutionDirectoryPlanVO directory) {
         var step = new SolutionStepVO("FLOW", "approval", "出差审批", "CREATE", 1, 0, 1, List.of(), null);
-        var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of(), directory);
+        var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of(), directory, List.of());
         var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of());
         var assessment = new Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), issues, evidence, List.of(new WorkflowInstallation.Plan("approval", "出差审批", flow.business(), "{}", 0, 1, "{}")));
         when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null, List.of(), null, List.of()), assessment));

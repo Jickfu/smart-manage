@@ -12,6 +12,8 @@ import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkspaceGroup } from '../appWorkspace/useWorkspaceGroup';
 import { appSolutionApi } from './api';
+import { DeliveryReview } from './DeliveryReview';
+import { useComposition } from './useComposition';
 import {
   applicationResources,
   billApplication,
@@ -62,13 +64,14 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   });
   const design = useDesignCatalog(allowed);
   const snapshot = useEditSnapshot(detailQuery.data);
-  const error =
+  const queryError =
     access.error ??
     getBlockingQueryError(detailQuery) ??
     getBlockingQueryError(catalog) ??
     design.error;
-  const loading = access.loading || design.loading || isInitialQueryPending(detailQuery, catalog);
-  const detail = allowed && !error ? snapshot.data : undefined;
+  const queryLoading =
+    access.loading || design.loading || isInitialQueryPending(detailQuery, catalog);
+  const detail = allowed && !queryError ? snapshot.data : undefined;
   const workspaceApp = isAddNew ? props.context?.application : undefined;
   const initialValues = useMemo(
     () =>
@@ -83,12 +86,25 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   const [revision, setRevision] = useState(0);
   const [publishing, setPublishing] = useState<{ detail: Detail; scope: MemberScope }>();
   const application = detail?.application ?? workspaceApp ?? chosenApp;
-  const members = draft ?? detail ?? empty;
   const directory = catalog.data;
   const resources = useMemo(
-    () => (directory ? applicationResources(directory, application) : []),
-    [application, directory],
+    () => (directory ? applicationResources(directory, application, detail?.previousVersions) : []),
+    [application, directory, detail?.previousVersions],
   );
+  const composition = useComposition(
+    isAddNew ? props.context : undefined,
+    resources,
+    allowed && !queryError && !queryLoading && !!directory,
+  );
+  const error = queryError ?? composition.error;
+  const excluded = useMemo(() => {
+    const available = new Set(resources.map((item) => item.kind + ':' + item.key));
+    return (
+      composition.start?.excluded.filter((item) => !available.has(item.kind + ':' + item.key)) ?? []
+    );
+  }, [composition.start, resources]);
+  const loading = queryLoading || composition.loading;
+  const members = draft ?? detail ?? composition.start?.members ?? empty;
   const scope = useMemo(
     () => memberScope(selectedResources(resources, members), resources),
     [members, resources],
@@ -97,6 +113,24 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   const masters = rows.filter((item) => item.objectKind === 'MASTER_DATA').length;
   const dependencies = masterDependencies(rows, resources);
   const selectionIssue = selectionError(rows);
+  const inactive = new Set(
+    rows
+      .filter((row) => row.kind === 'BILL' && row.workflowEnabled === false)
+      .map((row) => row.key),
+  );
+  const inactiveFlow = rows.find(
+    (row) => row.kind === 'FLOW' && row.source && inactive.has(row.source),
+  );
+  const approval = rows.filter(
+    (row) =>
+      row.workflowEnabled && !rows.some((flow) => flow.kind === 'FLOW' && flow.source === row.key),
+  );
+  const inactiveIssue = inactiveFlow
+    ? '流程「' + inactiveFlow.name + '」所属单据未启用审批，请核对后再发布'
+    : undefined;
+  const approvalIssue = approval.length
+    ? '请为审批单据选入已发布流程后再发布方案 · ' + approval.map((row) => row.name).join('、')
+    : inactiveIssue;
   const hasFlows = !!members.flows?.length || resources.some((item) => item.kind === 'FLOW');
   const apps = new Set(directory?.bills.map((item) => billApplication(item.key)));
   if (application) apps.add(application);
@@ -109,6 +143,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     void catalog.refetch();
     if (detailQuery.isEnabled) void detailQuery.refetch();
     design.refresh();
+    composition.retry();
   }
   function changeMembers(value: Members) {
     if (detail) {
@@ -178,7 +213,14 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   });
   const publish = useCommandMutation({
     mutationFn: appSolutionApi.publish,
-    onSuccess: (result) => committed(result, '方案已发布 ' + result.latest),
+    onSuccess: async (result) => {
+      await committed(result, '方案已发布 ' + result.latest);
+      await client.invalidateQueries({
+        queryKey: appSolutionKeys.catalog(),
+        exact: true,
+        refetchType: 'none',
+      });
+    },
   });
   const busy = save.isPending || publish.isPending;
   const refreshing = catalog.isFetching || detailQuery.isFetching;
@@ -190,7 +232,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     can(permissions.publish) &&
     operationType !== OperationType.VIEW &&
     !snapshot.editing &&
-    !selectionIssue;
+    !selectionIssue &&
+    !approvalIssue;
   if (savedWithoutDetail) return null;
   return (
     <>
@@ -299,13 +342,18 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             label: '方案成员',
             notice: {
               key: 'published',
-              type: rows.length && selectionIssue ? 'warning' : 'info',
+              type: (rows.length && selectionIssue) || approvalIssue ? 'warning' : 'info',
               title:
                 rows.length && selectionIssue
                   ? selectionIssue
-                  : '只打包已发布的定义。随方案发布过的成员不能移除。',
+                  : (approvalIssue ?? '只打包已发布的定义。随方案发布过的成员不能移除。'),
               description:
                 [
+                  composition.start?.notice ?? '',
+                  excluded.length
+                    ? '另有 ' + excluded.length + ' 项不在可交付目录，见交付核对。'
+                    : '',
+                  scope.newer.length ? '未采用新流程版本 ' + scope.newer.join('、') + '。' : '',
                   dependencies.length
                     ? '可加入' +
                       dependencies
@@ -371,6 +419,23 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
               />
             ),
           },
+          ...(application
+            ? [
+                {
+                  key: 'review',
+                  label: '交付核对',
+                  content: () => (
+                    <DeliveryReview
+                      editing
+                      scope={scope}
+                      directory={!!detail?.directory?.owned}
+                      excluded={excluded}
+                      workspace={detail ? { appNumber, application } : undefined}
+                    />
+                  ),
+                },
+              ]
+            : []),
           ...(isAddNew
             ? []
             : [
@@ -390,6 +455,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
         publishing.detail.id === detail.id &&
         publishing.detail.version === detail.version && (
           <PublishModal
+            appNumber={appNumber}
             detail={publishing.detail}
             scope={publishing.scope}
             busy={busy}

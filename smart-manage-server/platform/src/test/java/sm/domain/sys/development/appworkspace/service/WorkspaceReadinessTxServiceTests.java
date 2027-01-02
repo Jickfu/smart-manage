@@ -61,7 +61,8 @@ class WorkspaceReadinessTxServiceTests {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Choice>>any(), eq(APP + "."))).thenReturn(List.of(new Choice(KEY, "申请", "1")));
         when(bills.inspect(KEY)).thenReturn(info(false));
-        service = new WorkspaceReadinessTxService(directory, navigation, access, bills, authorization, scopes, jdbc, mock(WorkspaceReportReadiness.class));
+        service = new WorkspaceReadinessTxService(directory, navigation, access, bills, authorization, scopes, jdbc, mock(WorkspaceReportReadiness.class),
+                mock(WorkspaceConversionReadiness.class), mock(WorkspaceOutputReadiness.class));
     }
 
     private static WorkspaceMenuForm menu(String number, String parent, long permission, boolean enabled) {
@@ -76,6 +77,21 @@ class WorkspaceReadinessTxServiceTests {
 
     private void menus(List<WorkspaceMenuForm> entries) {
         when(navigation.read(APP, false)).thenReturn(new WorkspaceNavigation.State(1L, "1", entries, null));
+    }
+
+    @Test
+    void clientBindingsCarryTheInspectedPublicationVersion() {
+        var binding = new BillReadinessService.Client("fill", "fill.v1", "form.open");
+        when(bills.inspect(KEY)).thenReturn(new ObjectInfo(KEY, "申请", 7, false, List.of("save"), null, false, true, null, true,
+                false, List.of(), false, List.of(binding)));
+        var result = service.inspect(new WorkspaceReadinessForm(APP, KEY, Scenario.CONFIG, null, null));
+        assertThat(result.clients()).singleElement().satisfies(item -> {
+            assertThat(item.source()).isEqualTo(KEY);
+            assertThat(item.version()).isEqualTo(7);
+            assertThat(item.id()).isEqualTo(binding.id());
+            assertThat(item.event()).isEqualTo(binding.event());
+            assertThat(item.key()).isEqualTo(binding.key());
+        });
     }
 
     @Test
@@ -208,6 +224,19 @@ class WorkspaceReadinessTxServiceTests {
         var result = service.inspect(new WorkspaceReadinessForm(APP, KEY, Scenario.CONFIG, null, null));
         assertThat(result.items()).anyMatch(item -> "BLOCK".equals(item.status()) && item.reason().contains("未装配工作流"));
         verifyNoInteractions(access);
+    }
+
+    @Test
+    void optionalCommandNeverBlocksOrdinaryEditButItsOwnTaskRequiresFieldsAndIndependentGrant() {
+        var command = new BillReadinessService.CommandCheck("command_fix", false,
+                List.of(new BillReadinessService.ServiceStep("round", "round.v2", "items", false)));
+        when(bills.command(KEY, "fix", 3L, 9L)).thenReturn(command);
+        var ordinary = inspect(Scenario.EDIT, "listPage", "detail", "save");
+        assertThat(ordinary).noneMatch(item -> "BLOCK".equals(item.status()));
+        var result = service.inspect(new WorkspaceReadinessForm(APP, KEY, Scenario.COMMAND, 9L, 3L, "fix"));
+        assertThat(result.items()).anyMatch(item -> "命令授权".equals(item.check()) && item.reason().contains("command_fix") && "BLOCK".equals(item.status()))
+                .anyMatch(item -> "参数权限".equals(item.check()) && "FIELD".equals(item.location()))
+                .anyMatch(item -> "操作服务".equals(item.check()) && item.path().endsWith("round / items") && item.reason().contains("round.v2"));
     }
 
     private List<Item> inspect(Scenario scenario, String... grants) {

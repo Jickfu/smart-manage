@@ -72,7 +72,7 @@ public class AppSolutionController {
         var file = service.download(request);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .contentType(MediaType.parseMediaType("application/zip"))
+                .contentType(MediaType.parseMediaType(Boolean.TRUE.equals(request.handover()) ? "text/plain;charset=UTF-8" : "application/zip"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename()).build().toString())
                 .body(file.content());
     }

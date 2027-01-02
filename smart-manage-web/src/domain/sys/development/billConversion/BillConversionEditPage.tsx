@@ -29,6 +29,7 @@ import type { Issue, Probe, RuleDetail } from './types';
 import { useConversionDirectory } from './useConversionDirectory';
 import { useRuleDesign } from './useRuleDesign';
 import { useRuleFile } from './useRuleFile';
+import DraftRecovery from '../delivery/DraftRecovery';
 
 const permissions = billConversionAccess.permissions;
 
@@ -90,6 +91,27 @@ export default function BillConversionEditPage(props: PageComponentProps) {
   const [issues, setIssues] = useState<Issue[]>([]);
   const [focus, setFocus] = useState<Issue>();
   useWorkspaceBinding(props, !loading && !error && !!design, (binding) => {
+    if (binding.startsWith('issue:')) {
+      const [, scope, fieldId] = binding.split(':');
+      if (!scope) return false;
+      const grouping = design?.rule.grouping;
+      const groupFields = grouping
+        ? [...grouping.headFields, ...grouping.lineFields, ...grouping.parameters]
+        : [];
+      // 已保存的草稿可能先于发布版调整了字段，不能按原行号选中别的配置。
+      const matched =
+        !fieldId ||
+        (scope === 'grouping'
+          ? groupFields.includes(fieldId)
+          : design?.rule.mappings.some(
+              ({ target }) => target.scope === scope && target.fieldId === fieldId,
+            ) ||
+            design?.rule.entries.some(
+              (entry) => entry.targetEntryId === scope && entry.targetQuantityFieldId === fieldId,
+            ));
+      setFocus(matched ? { scope, fieldId: fieldId || undefined, message: '投用检查' } : undefined);
+      return !!matched;
+    }
     const found = design?.rule.plugins.some((item) => item.key === binding) ?? false;
     setFocus(found ? { scope: 'plugin', fieldId: binding, message: '插件绑定' } : undefined);
     return found;
@@ -308,6 +330,41 @@ export default function BillConversionEditPage(props: PageComponentProps) {
             collapsible: false,
             content: (fieldsEditable) => (
               <Flex vertical gap="middle">
+                {detail?.changed && detail.publishedVersion > 0 && (
+                  <DraftRecovery
+                    saved={detail}
+                    dirty={editor.revision > 0 || snapshot.editing}
+                    disabled={busy || snapshot.changed}
+                    read={async (signal) => {
+                      const fresh = await billConversionApi.detail(detail.id, signal);
+                      return {
+                        version: fresh.version,
+                        publishedVersion: fresh.publishedVersion,
+                        definition: {
+                          number: fresh.number,
+                          name: fresh.name,
+                          rule: fresh.rule,
+                          source: fresh.sourceSnapshot,
+                          target: fresh.targetSnapshot,
+                        },
+                        released: fresh.released,
+                      };
+                    }}
+                    restore={
+                      fieldsEditable && editable
+                        ? ({ name, source: originalSource, target: originalTarget, rule }) => {
+                            form.current?.setFieldsValue({
+                              name,
+                              source: originalSource,
+                              target: originalTarget,
+                            });
+                            updateDesign({ source: originalSource, target: originalTarget, rule });
+                            setProbes([]);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
                 {editor.error ? (
                   <Alert
                     showIcon

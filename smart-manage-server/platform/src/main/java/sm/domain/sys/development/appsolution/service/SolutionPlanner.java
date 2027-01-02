@@ -29,6 +29,7 @@ import sm.domain.sys.development.report.contract.HomeLayout;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowReview.Assessment;
 import sm.system.workflow.WorkflowReview.Settings;
@@ -105,7 +106,8 @@ class SolutionPlanner {
         var manifest = bundle.manifest();
         Installed previous = null;
         var steps = new ArrayList<SolutionStepVO>();
-        var issues = new ArrayList<String>();
+        var diagnostics = new SolutionDiagnostics();
+        var issues = diagnostics.issues;
         var impacts = new ArrayList<String>();
         var designs = new ArrayList<BillDelivery.Plan>();
         var conversions = new ArrayList<RuleChange>();
@@ -153,10 +155,10 @@ class SolutionPlanner {
                     if (plan.previousVersion() > 0 && next != plan.previousVersion()) {
                         changed.add(key);
                     }
-                    verify(managed, member, plan.previousVersion(), plan.previous(), issues);
-                    plan.publicationIssues().forEach(reason -> issues.add(key + " · " + reason));
+                    verify(managed, member, plan.previousVersion(), plan.previous(), diagnostics);
+                    plan.publicationIssues().forEach(reason -> diagnostics.member(member, "PUBLICATION", plan.previousVersion(), key + " · " + reason));
                     if (!same && requireNumberBinding && plan.pendingNumberBinding()) {
-                        issues.add(key + " · 本地编号规则尚未绑定，" + (directory == null
+                        diagnostics.member(member, "NUMBERING", plan.previousVersion(), key + " · 本地编号规则尚未绑定，" + (directory == null
                                 ? "无目录方案只能安装到已上线应用，请改用随方案编号"
                                 : "不能直接上线或切换审批。请改用随方案编号，或先在未上线应用中安装普通包，绑定后再上线"));
                     }
@@ -177,7 +179,7 @@ class SolutionPlanner {
                             plan.evolution() == null ? null : plan.evolution().redacted()));
                 } catch (BizException exception) {
                     invalidBills.add(key);
-                    issues.add(key + " · " + exception.getMsg());
+                    diagnostics.failure(member, managed.get(BILL + "/" + key), "", exception);
                 }
             }
             for (var member : manifest.ofKind(RULE)) {
@@ -187,12 +189,12 @@ class SolutionPlanner {
                         continue;
                     }
                     var plan = rules.plan(source, candidates);
-                    verify(managed, member, plan.previousVersion(), plan.previous(), issues);
+                    verify(managed, member, plan.previousVersion(), plan.previous(), diagnostics);
                     conversions.add(new RuleChange(source, plan));
                     baseline.add(base(member, plan.version(), plan.definition()));
                     steps.add(step(member, plan.previousVersion(), plan.version(), plan.dependencies()));
                 } catch (BizException exception) {
-                    issues.add("转换规则 " + member.key() + " · " + exception.getMsg());
+                    diagnostics.failure(member, managed.get(RULE + "/" + member.key()), "转换规则 ", exception);
                 }
             }
             var affected = rules.affected(changed);
@@ -200,12 +202,12 @@ class SolutionPlanner {
             var included = Set.copyOf(manifest.selection().rules());
             var external = affected.stream().filter(number -> !included.contains(number)).toList();
             if (!external.isEmpty()) {
-                issues.add("单据升级会使包外已发布的转换规则失效，请一并处理：" + String.join("、", external));
+                diagnostics.external(RULE, external, "单据升级会使包外已发布的转换规则失效，请一并处理：" + String.join("、", external));
             }
             if (!changed.isEmpty()) {
                 var outside = reports.affected(changed).stream().filter(key -> !bundle.reports().containsKey(key)).toList();
                 if (!outside.isEmpty()) {
-                    issues.add("单据升级会使包外已发布的报表失效，请一并处理：" + String.join("、", outside));
+                    diagnostics.external(REPORT, outside, "单据升级会使包外已发布的报表失效，请一并处理：" + String.join("、", outside));
                 }
             }
             var pages = new HashMap<String, ReportDefinition>();
@@ -220,33 +222,45 @@ class SolutionPlanner {
                         source = reports.codeSource(report);
                     }
                     var plan = reports.plan(report, source, creating ? manifest.application() : null);
-                    recordPage(managed, member, plan, issues, baseline);
+                    recordPage(managed, member, plan, diagnostics, baseline);
                     statistics.add(plan);
                     pages.put(member.key(), plan.definition());
                     steps.add(step(member, plan.previousVersion(), plan.version(), List.of("来源单据 " + source.objectKey() + " · V" + source.version())));
                 } catch (BizException exception) {
-                    issues.add("报表 " + member.key() + " · " + exception.getMsg());
+                    diagnostics.failure(member, managed.get(REPORT + "/" + member.key()), "报表 ", exception);
                 }
             }
             checkMeasurements(conversions, statistics, issues);
             var printSources = new TreeSet<>(changed);
             statistics.stream().filter(item -> item.previousVersion() > 0 && item.version() != item.previousVersion()).forEach(item -> printSources.add(item.definition().reportKey()));
-            checkPrintSources(printSources, bundle.prints().keySet(), issues);
+            checkPrintSources(printSources, bundle.prints().keySet(), diagnostics);
             for (var member : manifest.ofKind(SolutionPackage.PRINT)) {
-                var template = bundle.prints().get(member.key());
-                Integer reportVersion = statistics.stream().filter(item -> item.definition().reportKey().equals(template.sourceKey())).map(ReportDelivery.Plan::version).findFirst().orElse(null);
-                var plan = prints.plan(template, candidates.get(template.sourceKey()), reportVersion);
-                verify(managed, member, plan.previousVersion(), plan.previous() == null ? null : json.writeValueAsString(plan.previous()), issues);
-                baseline.add(base(member, plan.version(), json.writeValueAsString(plan.definition())));
-                templates.add(plan);
-                steps.add(step(member, plan.previousVersion(), plan.version(), List.of("打印来源 " + template.sourceKey() + " · V" + plan.definition().sourceVersion())));
+                try {
+                    var template = bundle.prints().get(member.key());
+                    // 随包来源已有阻断项。不能把尚未生成的候选误报为缺少来源。
+                    if (invalidBills.contains(template.sourceKey()) || template.report() && bundle.reports().containsKey(template.sourceKey()) && !pages.containsKey(template.sourceKey())) {
+                        continue;
+                    }
+                    Integer reportVersion = statistics.stream().filter(item -> item.definition().reportKey().equals(template.sourceKey())).map(ReportDelivery.Plan::version).findFirst().orElse(null);
+                    var plan = prints.plan(template, candidates.get(template.sourceKey()), reportVersion);
+                    verify(managed, member, plan.previousVersion(), plan.previous() == null ? null : json.writeValueAsString(plan.previous()), diagnostics);
+                    baseline.add(base(member, plan.version(), json.writeValueAsString(plan.definition())));
+                    templates.add(plan);
+                    steps.add(step(member, plan.previousVersion(), plan.version(), List.of("打印来源 " + template.sourceKey() + " · V" + plan.definition().sourceVersion())));
+                } catch (BizException exception) {
+                    diagnostics.failure(member, managed.get(member.kind() + "/" + member.key()), "打印模板 ", exception);
+                }
             }
             if (bundle.home() != null && pages.size() == bundle.reports().size()) {
                 var member = manifest.ofKind(HOME).getFirst();
-                home = reports.planHome(manifest.application(), bundle.home(), Map.copyOf(pages));
-                recordPage(managed, member, home, issues, baseline);
-                var dependencies = home.definition().cards().stream().map(card -> "报表 " + card.reportKey()).distinct().toList();
-                steps.add(step(member, home.previousVersion(), home.version(), dependencies));
+                try {
+                    home = reports.planHome(manifest.application(), bundle.home(), Map.copyOf(pages));
+                    recordPage(managed, member, home, diagnostics, baseline);
+                    var dependencies = home.definition().cards().stream().map(card -> "报表 " + card.reportKey()).distinct().toList();
+                    steps.add(step(member, home.previousVersion(), home.version(), dependencies));
+                } catch (BizException exception) {
+                    diagnostics.failure(member, managed.get(member.kind() + "/" + member.key()), "应用首页 ", exception);
+                }
             } else if (bundle.home() == null) {
                 verifyLocalHome(manifest.application(), pages, issues);
             }
@@ -268,7 +282,7 @@ class SolutionPlanner {
         var directoryView = directory == null ? null : directory.view();
         String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps, directoryView))) : "";
         var view = new SolutionPlanVO(manifest.number(), manifest.name(), manifest.lineage(), manifest.description(), manifest.application(), manifest.release(), bundle.digest(), token,
-                previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts, directoryView);
+                previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts, directoryView, List.copyOf(diagnostics.conflicts));
         return new Review(new Plan(view, previous, designs, conversions, baseline, directory, statistics, home, templates), assessment);
     }
 
@@ -304,16 +318,20 @@ class SolutionPlanner {
     }
 
     void checkPrintSources(Set<String> changed, java.util.Collection<String> selected, List<String> issues) {
+        checkPrintSources(changed, selected, new SolutionDiagnostics(issues));
+    }
+
+    private void checkPrintSources(Set<String> changed, java.util.Collection<String> selected, SolutionDiagnostics diagnostics) {
         var missing = prints.affected(changed).stream().filter(key -> !selected.contains(key)).toList();
         if (!missing.isEmpty()) {
-            issues.add("请一并重绑已启用的打印模板：" + String.join("、", missing));
+            diagnostics.external(SolutionPackage.PRINT, missing, "请一并重绑已启用的打印模板：" + String.join("、", missing));
         }
     }
 
-    private void recordPage(Map<String, Baseline> managed, Member member, ReportDelivery.Plan<?> plan, List<String> issues, List<Baseline> baseline) {
+    private void recordPage(Map<String, Baseline> managed, Member member, ReportDelivery.Plan<?> plan, SolutionDiagnostics diagnostics, List<Baseline> baseline) {
         // 目标报表已重绑到本地单据版本。安装基线必须取实际将发布的正文，不能沿用来源文件摘要。
         String previous = plan.previous() == null ? null : json.writeValueAsString(plan.previous());
-        verify(managed, member, plan.previousVersion(), previous, issues);
+        verify(managed, member, plan.previousVersion(), previous, diagnostics);
         baseline.add(base(member, plan.version(), json.writeValueAsString(plan.definition())));
     }
 
@@ -346,16 +364,16 @@ class SolutionPlanner {
     }
 
     // 成员从未纳管时，目标必须为空。受管后同时核对发布版本与实际落地定义，防止覆盖现场修改。
-    private static void verify(Map<String, Baseline> managed, Member item, int previous, String definition, List<String> issues) {
+    private static void verify(Map<String, Baseline> managed, Member item, int previous, String definition, SolutionDiagnostics diagnostics) {
         // 归属问题阻止执行，但不会让已校验的结构从候选目录消失，否则引用方会误报缺少单据。
         var expected = managed.get(item.kind() + "/" + item.key());
         String resource = RULE.equals(item.kind()) ? "转换规则 " + item.key() : item.key();
         if (expected == null) {
             if (previous != 0) {
-                issues.add(resource + " · 已有同编码资源，不允许自动接管");
+                diagnostics.member(item, "OWNERSHIP", previous, resource + " · 已有同编码资源，不允许自动接管");
             }
         } else if (previous <= 0 || definition == null || !expected.equals(base(item, previous, definition))) {
-            issues.add(resource + " · 本地发布版本或定义偏离上次安装基线");
+            diagnostics.member(item, "BASELINE", previous, resource + " · 本地发布版本或定义偏离上次安装基线（上次落地 V" + expected.version() + "）");
         }
     }
 
@@ -387,7 +405,19 @@ class SolutionPlanner {
         List<T> order = new ArrayList<>();
         while (!pending.isEmpty()) {
             var ready = pending.entrySet().stream().filter(item -> item.getValue().stream().noneMatch(keys::contains)).map(Map.Entry::getKey).toList();
-            check(!ready.isEmpty(), "存在无法按顺序发布的循环引用，请检查 " + String.join("、", keys));
+            if (ready.isEmpty()) {
+                // 沿剩余正向依赖找出一条真实环路，排除仅依赖环路的其他单据。
+                var blocked = new HashMap<String, Set<String>>();
+                pending.forEach((member, dependencies) -> blocked.put(key.apply(member), dependencies));
+                List<String> chain = new ArrayList<>();
+                String current = keys.first();
+                while (!chain.contains(current)) {
+                    chain.add(current);
+                    current = blocked.get(current).stream().filter(keys::contains).sorted().findFirst().orElseThrow();
+                }
+                var cycle = chain.subList(chain.indexOf(current), chain.size());
+                throw new BizException(ResultEnum.PARAM_ERROR, "存在无法按顺序发布的循环引用，请检查 " + String.join(" → ", cycle) + " → " + current);
+            }
             for (var member : ready) {
                 keys.remove(key.apply(member));
                 pending.remove(member);

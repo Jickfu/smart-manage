@@ -4,6 +4,7 @@ import { Button, Segmented } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import type { PermissionAction } from '@/domain/common/page/access/access';
 import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -42,6 +43,7 @@ type Row = Solution | Installed | Run | Candidate;
 function SolutionTable({
   appNumber,
   application,
+  compose,
   clearApplication,
   view,
   changeView,
@@ -50,6 +52,7 @@ function SolutionTable({
 }: {
   appNumber: string;
   application?: string;
+  compose?: PageComponentProps['context'];
   clearApplication: () => void;
   view: View;
   changeView: (view: View) => void;
@@ -72,6 +75,29 @@ function SolutionTable({
   const history = view === 'history';
   const candidates = view === 'candidates';
   const editMode = access.can(permissions.save) ? OperationType.EDIT : OperationType.VIEW;
+  const making =
+    management &&
+    application &&
+    compose &&
+    access.allowed &&
+    access.can(permissions.catalog) &&
+    access.can(permissions.save);
+  const create: PermissionAction[] = [];
+  if (making && application && compose) {
+    const add = (mode: string, label: string, title: string) =>
+      create.push({
+        key: mode,
+        label: <span title={title}>{label}</span>,
+        permission: permissions.save,
+        onClick: () =>
+          openAddNewTab(appNumber, editKey, { ...compose, application, composeMode: mode }),
+      });
+    add('application', '按应用新建', application);
+    if (compose.composeGroup)
+      add('group', '按分组新建', compose.composeGroupName ?? compose.composeGroup);
+    if (compose.composeKey)
+      add('resource', '从所选资源新建', compose.composeName ?? compose.composeKey);
+  }
   const columns: ColumnsType<Row> = [
     {
       title: '方案编码',
@@ -153,6 +179,22 @@ function SolutionTable({
       ellipsis: true,
     },
   ];
+  if (making && access.can(permissions.detail)) {
+    columns.push({
+      title: '操作',
+      width: 90,
+      render: (_, row) =>
+        'id' in row && !('status' in row) ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => openBillTab(appNumber, editKey, row.id, editMode)}
+          >
+            {row.latest ? '续发' : '继续编辑'}
+          </Button>
+        ) : null,
+    });
+  }
   const navigation = (
     <Segmented<View>
       value={view}
@@ -190,6 +232,7 @@ function SolutionTable({
         toolbarContext={navigation}
         toolbarActions={[
           { builtin: 'add' },
+          ...create,
           {
             key: 'import',
             label: '导入方案包',
@@ -273,6 +316,16 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
   const [source, setSource] = useState<ReviewSource>();
   const access = useSolutionAccess(permissions.list, permissions.plan);
   const [handled, setHandled] = useState<string>();
+  if (
+    context?.intent === 'compose' &&
+    context.revision &&
+    context.revision !== handled &&
+    !source &&
+    !installation
+  ) {
+    setHandled(context.revision);
+    setView('list');
+  }
   const installRevision = context?.intent === 'install' ? context.revision : undefined;
   // 每次工作台导航只消费一次，不打断正在核准或重试的安装。
   if (installRevision && installRevision !== handled && !access.loading) {
@@ -285,6 +338,7 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
       <SolutionTable
         key={[view, context?.revision].join(':')}
         application={application}
+        compose={context?.intent === 'compose' && application ? context : undefined}
         clearApplication={() => setCleared(context?.revision)}
         view={view}
         changeView={setView}

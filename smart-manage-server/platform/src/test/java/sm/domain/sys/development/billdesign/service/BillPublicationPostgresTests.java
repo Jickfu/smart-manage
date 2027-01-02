@@ -917,12 +917,12 @@ class BillPublicationPostgresTests {
             assertThrows(BizException.class, () -> delivery.export(KEY));
             var published = designs.publish(new BillDesignForm(KEY, first.version(), null));
             var original = delivery.export(KEY);
-            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, false, "BILL", List.of())));
+            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, false, "BILL", List.of(), false)));
             var upgrade = delivery.plan(KEY, MODEL.replace("行程计划", "出差计划"), Map.of());
             assertEquals(2, upgrade.descriptor().version());
             assertEquals(original.definition(), upgrade.previous());
             designs.save(draft(MODEL.replace("行程计划", "本地未发布"), published.version()));
-            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, true, "BILL", List.of())));
+            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, true, "BILL", List.of(), false)));
             assertEquals(original, delivery.export(KEY));
             assertThrows(BizException.class, () -> delivery.plan(KEY, MODEL, Map.of()));
             assertThrows(BizException.class, () -> delivery.install(upgrade));

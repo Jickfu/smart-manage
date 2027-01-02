@@ -77,7 +77,16 @@ class ConversionWriter {
         entity.setDraft(draft);
         entity.setSourceVersion(model.source().version());
         entity.setTargetVersion(model.target().version());
-        entity.setChanged(entity.getPublishedVersion() == 0 || !Boolean.TRUE.equals(mapper.matchesRelease(entity)));
+        entity.setChanged(true);
+        if (entity.getPublishedVersion() > 0) {
+            var released = mapper.publication(number);
+            // 旧版快照可能省略新增字段的默认值。与发布、升级使用相同的强类型相等判断，恢复时沿用原快照正文。
+            if (released != null && released.publishedVersion() == entity.getPublishedVersion() && entity.getName().equals(released.name())
+                    && released.definition() != null && (draft.equals(released.definition()) || snapshot.equals(json.readValue(released.definition(), ConversionSnapshot.class)))) {
+                entity.setDraft(released.definition());
+                entity.setChanged(false);
+            }
+        }
         if (existing == null) {
             try {
                 mapper.insert(entity);

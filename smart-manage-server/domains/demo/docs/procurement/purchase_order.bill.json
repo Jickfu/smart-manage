@@ -3,6 +3,7 @@
   "definition": {
     "objectKey": "demo.procurement.purchase_order",
     "name": "采购订单",
+    "dataPolicy": { "actions": ["read"] },
     "entities": [
       {
         "id": "header",

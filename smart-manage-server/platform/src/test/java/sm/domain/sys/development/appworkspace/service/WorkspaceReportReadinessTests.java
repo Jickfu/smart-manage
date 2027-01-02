@@ -23,7 +23,9 @@ class WorkspaceReportReadinessTests {
     private static final String APP = "demo.office";
     private final WorkspaceAccess access = mock(WorkspaceAccess.class);
     private final ReportReadinessService reports = mock(ReportReadinessService.class);
-    private final WorkspaceReportReadiness readiness = new WorkspaceReportReadiness(access, reports, mock(BillReadinessService.class), mock(UserDataScopeReader.class));
+    private final BillReadinessService bills = mock(BillReadinessService.class);
+    private final WorkspaceConversionReadiness conversions = mock(WorkspaceConversionReadiness.class);
+    private final WorkspaceReportReadiness readiness = new WorkspaceReportReadiness(access, reports, bills, mock(UserDataScopeReader.class), conversions);
 
     private List<Item> inspect(String key) {
         var items = new ArrayList<Item>();

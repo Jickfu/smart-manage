@@ -38,6 +38,7 @@ import sm.domain.sys.development.report.service.ReportDesignService;
 import sm.test.BillConversionFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 来源端与接收端分别回滚。跨环境只传递正式下载的制品，故意让两端发布版本不同。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -148,6 +149,10 @@ class SolutionReportPostgresTests extends BillConversionFixture {
             var second = solutions.publish(new SolutionPublishForm(latest.id(), latest.version(), "1.1.0", "切换单据数",
                     Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 2), latest.directory().digest()));
             assertThat(second.previousVersions()).isEqualTo(Map.of("BILL:" + BILL, 2, "REPORT:" + REPORT, 2, "HOME:" + APP, 2));
+            assertThat(solutions.catalog().managed()).contains("BILL:" + BILL, "REPORT:" + REPORT).doesNotContain("HOME:" + APP);
+            var handover = solutions.download(new SolutionDownloadForm(first.id(), "1.0.0", true));
+            assertThat(new String(handover.content(), java.nio.charset.StandardCharsets.UTF_8))
+                    .contains("交付金额统计", REPORT + "　V1", "首页卡片").doesNotContain("切换单据数", REPORT + "　V2");
             return List.of(download(solutions, first.id(), "1.0.0"), download(solutions, first.id(), "1.1.0"));
         });
     }
@@ -273,7 +278,77 @@ class SolutionReportPostgresTests extends BillConversionFixture {
             var preview = context.getBean(AppSolutionService.class).plan(new SolutionPlanForm(archives.getLast()));
             assertThat(preview.issues()).isNotEmpty();
             assertThat(preview.planId()).isEmpty();
+            assertThat(preview.conflicts()).anyMatch(item -> item.kind().equals("HOME") && item.code().equals("DRAFT") && item.key().equals(APP));
+            var designs = context.getBean(ReportDesignService.class);
+            var current = designs.homeLayout(new ReportForms.Application(APP));
+            assertThat(current.released()).isEqualTo(layout("TOTAL"));
+            assertThat(current.definition()).isEqualTo(layout("CHART"));
+            designs.saveHomeLayout(new ReportForms.SaveHome(APP, current.version(), current.released()));
             assertThat(context.getBean(ReportDelivery.class).home(APP).definition()).isEqualTo(layout("TOTAL"));
+            install(archives.getLast(), "SUCCESS", "BILL", "REPORT", "HOME");
         });
+    }
+
+    private static PrintTemplate template(int billVersion, String title) {
+        return new PrintTemplate(APP + ".expense_print", "费用清单", BILL, billVersion, "BILL", true, true, "A4", false, 12, 10, 24,
+                title, "", "", true, true, false, true, false, List.of("actual"), null, List.of(), null, List.of(), Map.of());
+    }
+
+    @Test
+    void managedTemplateMustBeRestoredSeparatelyBeforeReplanningTheUpgrade() {
+        try (var permissions = org.mockito.Mockito.mockStatic(cn.dev33.satoken.stp.StpUtil.class)) {
+            permissions.when(() -> cn.dev33.satoken.stp.StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            var designs = context.getBean(PrintDesignService.class);
+            var solutions = context.getBean(AppSolutionService.class);
+            var key = template(2, "原版").key();
+            var archives = database.transaction.execute(status -> {
+                status.setRollbackOnly();
+                publishBill();
+                var saved = designs.save(new PrintForms.Draft(0, template(2, "原版")));
+                var published = designs.publish(new PrintForms.Publish(key, saved.version()));
+                var plan = solutions.save(new SolutionSaveForm(null, null, "print_lab", "费用打印方案", APP, List.of(BILL), List.of(), List.of(), null, List.of(), List.of(key)));
+                solutions.publish(new SolutionPublishForm(plan.id(), plan.version(), "1.0.0", "首次交付",
+                        Map.of("BILL:" + BILL, 2, "PRINT:" + key, 1), plan.directory().digest()));
+                var changed = designs.save(new PrintForms.Draft(published.version(), template(2, "新版")));
+                designs.publish(new PrintForms.Publish(key, changed.version()));
+                var next = solutions.detail(new SolutionIdForm(plan.id()));
+                solutions.publish(new SolutionPublishForm(next.id(), next.version(), "1.1.0", "调整标题",
+                        Map.of("BILL:" + BILL, 2, "PRINT:" + key, 2), next.directory().digest()));
+                return List.of(download(solutions, next.id(), "1.0.0"), download(solutions, next.id(), "1.1.0"));
+            });
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                install(archives.getFirst(), "SUCCESS", "BILL", "PRINT");
+                var application = new PrintForms.Application(APP, key);
+                var original = designs.list(application).getFirst();
+                assertThat(original.released()).isEqualTo(template(1, "原版"));
+                var local = designs.save(new PrintForms.Draft(original.version(), template(1, "现场")));
+                var blocked = solutions.plan(new SolutionPlanForm(archives.getLast()));
+                assertThat(blocked.planId()).isEmpty();
+                assertThat(blocked.conflicts()).singleElement().satisfies(item -> {
+                    assertThat(item.code()).isEqualTo("DRAFT");
+                    assertThat(item.key()).isEqualTo(key);
+                    assertThat(item.sourceVersion()).isEqualTo(2);
+                    assertThat(item.localVersion()).isEqualTo(1);
+                });
+                var latest = designs.list(application).getFirst();
+                assertThat(latest.definition()).isEqualTo(local.definition());
+                assertThat(latest.released()).isEqualTo(original.released());
+                // 原稿被并发修改、正式版换版和带入非正式版的正文均不能作为恢复提交。
+                for (var invalid : List.of(new PrintForms.Draft(original.version(), latest.released(), 1),
+                        new PrintForms.Draft(latest.version(), latest.released(), 2),
+                        new PrintForms.Draft(latest.version(), template(1, "其他"), 1))) {
+                    assertThatThrownBy(() -> designs.save(invalid)).isInstanceOf(sm.system.exception.BizException.class);
+                }
+                assertThat(designs.list(application).getFirst()).isEqualTo(latest);
+                var restored = designs.save(new PrintForms.Draft(latest.version(), latest.released(), latest.publishedVersion()));
+                assertThat(restored.changed()).isFalse();
+                assertThat(restored.publishedVersion()).isEqualTo(1);
+                assertThat(restored.version()).isEqualTo(local.version() + 1);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_print_version WHERE template_key=?", Integer.class, key)).isEqualTo(1);
+                install(archives.getLast(), "SUCCESS", "BILL", "PRINT");
+                assertThat(designs.list(application).getFirst().released()).isEqualTo(template(1, "新版"));
+            });
+        }
     }
 }

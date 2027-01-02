@@ -3,6 +3,7 @@
   "definition": {
     "objectKey": "demo.procurement.purchase_receipt",
     "name": "采购入库单",
+    "dataPolicy": { "actions": ["read"] },
     "entities": [
       {
         "id": "header",

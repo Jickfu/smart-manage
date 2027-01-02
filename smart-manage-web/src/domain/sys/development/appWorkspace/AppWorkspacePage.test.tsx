@@ -21,6 +21,7 @@ import { orgApi } from '../../base/org/api';
 import { userAccess } from '../../base/user/permissions';
 import { roleAccess } from '../../base/role/permissions';
 import { numberRuleAccess } from '../../base/numberRule/permissions';
+import { fileConfigAccess } from '../../base/fileConfig/permissions';
 import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
@@ -39,7 +40,10 @@ import type { WorkspaceGroup, WorkspaceRelation, WorkspaceResource } from './typ
 const navigate = vi.hoisted(() => vi.fn());
 const tabTitle = vi.fn();
 vi.mock('@/services/useMenuNavigation', () => ({ useMenuNavigation: () => () => navigate }));
-vi.mock('@/domain/common/registry/domainExtensions', () => ({ getDomainMenu: () => undefined }));
+vi.mock('@/domain/common/registry/domainExtensions', () => ({
+  getDomainMenu: () => undefined,
+  getBillFormHandler: () => undefined,
+}));
 
 const travel: WorkspaceResource = {
   kind: 'BILL',
@@ -104,6 +108,7 @@ beforeEach(() => {
     userAccess,
     roleAccess,
     numberRuleAccess,
+    fileConfigAccess,
   ]) {
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   }
@@ -383,6 +388,111 @@ async function selectReadiness(label: string, value: string) {
   });
   await click(document.querySelector<HTMLElement>('.ant-select-item[title="' + value + '"]')!);
 }
+
+it('投用检查按具体命令核对服务，复检保留问题定位，切换报表导出不沿用命令', async () => {
+  vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
+  const report = { key: 'demo.office.expense_total', name: '差旅进度', designId: '54' };
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockImplementation(async (request) => ({
+    forecast: false,
+    checkedAt: '2030-01-01 12:00:00',
+    objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
+    reports: [report],
+    tasks: [
+      { scenario: 'COMMAND', key: 'verify', source: travel.number, name: '复核申请', version: 2 },
+    ],
+    items:
+      request.scenario === 'COMMAND'
+        ? [
+            {
+              name: travel.name,
+              code: travel.number,
+              status: 'REVIEW',
+              check: '操作服务',
+              path: '命令 / verify / total',
+              version: 2,
+              binding: 'command:verify',
+              location: 'DESIGN',
+              reason: '记录状态需实际核对',
+            },
+          ]
+        : [],
+  }));
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('只读检查 2030-01-01'));
+  await selectReadiness('检查场景', '自定义操作');
+  await selectReadiness('检查对象', travel.name);
+  expect(button('检查')!.hasAttribute('disabled')).toBe(true);
+  await selectReadiness('检查命令', '复核申请');
+  await click(button('检查')!);
+  await waitFor(() => expect(host.textContent).toContain('命令 / verify / total'));
+  expect(readiness).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      objectKey: travel.number,
+      scenario: 'COMMAND',
+      taskKey: 'verify',
+    }),
+    expect.anything(),
+  );
+  await click(button('对象设计')!);
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith({
+      objectKey: travel.number,
+      bindingId: 'command:verify',
+    }),
+  );
+  await click(button('复检')!);
+  await waitFor(() => expect(readiness).toHaveBeenCalledTimes(3));
+  expect(host.querySelector('input[type=radio]:checked')).toBeTruthy();
+  await selectReadiness('检查场景', '报表导出');
+  await selectReadiness('检查报表', report.name);
+  await click(button('检查')!);
+  await waitFor(() => expect(readiness).toHaveBeenCalledTimes(4));
+  expect(readiness.mock.calls.at(-1)?.[0]).toMatchObject({
+    scenario: 'REPORT_EXPORT',
+    objectKey: report.key,
+  });
+  expect(readiness.mock.calls.at(-1)?.[0].taskKey).toBeUndefined();
+});
+
+it('投用检查发现当前前端缺少表单插件，切换场景即取消旧结论的设计定位', async () => {
+  vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
+  vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
+    forecast: false,
+    objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
+    reports: [],
+    clients: [
+      { source: travel.number, key: 'demo.missing', id: 'init', event: 'form.init', version: 2 },
+    ],
+    items: [],
+  });
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('demo.missing 未部署'));
+  expect(host.textContent).toContain('阻断 1 项');
+  // 尚未点“检查”时，上个场景发出的定位也应失效。
+  let release!: (rows: WorkspaceResource[]) => void;
+  const pending = new Promise<WorkspaceResource[]>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.mocked(appWorkspaceApi.listPage);
+  list.mockClear();
+  list.mockImplementationOnce(async () => ({
+    pageNum: 1,
+    pageSize: 100,
+    total: 1,
+    records: await pending,
+  }));
+  navigate.mockClear();
+  await click(button('对象设计')!);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  await selectReadiness('检查场景', '报表导出');
+  expect(list.mock.calls[0]?.[1]?.aborted).toBe(true);
+  await act(async () => release([travel]));
+  expect(navigate).not.toHaveBeenCalled();
+});
 
 it('投用检查从已发布报表选择钻取对象，切换首页后保留筛选并按当前条件复检', async () => {
   vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
@@ -1256,6 +1366,25 @@ it('打开新增分组自动带入上级，保存后定位子分组', async () =
   expect(appWorkspaceApi.listPage).toHaveBeenLastCalledWith(
     expect.objectContaining({ groupId: '11' }),
   );
+});
+
+it('制作方案先查看本应用方案并携带当前分组及已发布资源，不改变归组', async () => {
+  await render();
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  await click(group('差旅')!);
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  await click(row(travel)!);
+  await click(button('制作方案')!);
+  expect(navigate).toHaveBeenLastCalledWith({
+    intent: 'compose',
+    application: travel.application,
+    composeKinds: 'BILL,RULE,REPORT',
+    composeGroup: travelGroup.id,
+    composeGroupName: travelGroup.name,
+    composeKind: 'BILL',
+    composeKey: travel.number,
+    composeName: travel.name,
+  });
 });
 
 it('重新激活时原行已被移组，按本地标识核对后提供定位', async () => {

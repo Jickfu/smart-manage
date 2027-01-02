@@ -1,4 +1,4 @@
-import { Table } from 'antd';
+import { Collapse, Flex, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { resourceName, type ResourceType } from './resources';
 import { EvolutionDetails } from './EvolutionDetails';
@@ -16,21 +16,24 @@ export function ResourceChanges<Row extends Change>({
   executed,
   columns,
   rowKey,
+  kept,
 }: {
   items: Row[];
   executed: boolean;
   columns: ColumnsType<Row>;
   rowKey?: (row: Row) => string;
+  /** 仅收起无需复核的沿用项，各交付阶段按自己的版本和影响判断。 */
+  kept?: (item: Row) => boolean;
 }) {
   // 执行后同一流程的授权与各条审批方案应同时可见，不能只展示第一条切换结果。
   const summarySize = (item: Row) => (executed && item.kind === 'FLOW' ? item.changes.length : 2);
-  return (
+  const table = (rows: Row[]) => (
     <Table<Row>
       size="small"
       tableLayout="fixed"
       pagination={false}
       rowKey={rowKey ?? ((item) => item.kind + ':' + item.key)}
-      dataSource={items}
+      dataSource={rows}
       scroll={{ x: 950 }}
       expandable={{
         rowExpandable: (item) => !!item.evolution || item.changes.length > summarySize(item),
@@ -84,5 +87,24 @@ export function ResourceChanges<Row extends Change>({
         },
       ]}
     />
+  );
+  if (!kept) return table(items);
+  const unchanged = items.filter(kept);
+  if (!unchanged.length) return table(items);
+  const changed = items.filter((item) => !kept(item));
+  return (
+    <Flex vertical gap="small">
+      {!!changed.length && table(changed)}
+      <Collapse
+        size="small"
+        items={[
+          {
+            key: 'kept',
+            label: '沿用现有资源（' + unchanged.length + '）',
+            children: table(unchanged),
+          },
+        ]}
+      />
+    </Flex>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Checkbox, Flex, Select, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -7,8 +7,11 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { openDomainMenu } from '@/services/navigationService';
+import { openDomainMenu, openMenuItem } from '@/services/navigationService';
+import { findMenuEntry } from '@/services/menuNavigation';
+import { getUserMenusByAppNumber } from '../../base/menu/api';
 import { numberRuleAccess } from '../../base/numberRule/permissions';
+import { fileConfigAccess } from '../../base/fileConfig/permissions';
 import {
   assignmentOptions,
   useEffectivePermissions,
@@ -18,6 +21,8 @@ import { userAccess } from '../../base/user/permissions';
 import { useUserRefSelector } from '../../base/user/refSelector/useUserRefSelector';
 import UserEffectivePermissionModal from '../../base/user/UserEffectivePermissionModal';
 import FieldAccessDialog from '../billDesign/FieldAccessDialog';
+import PrintTemplates from '../billPrint/PrintTemplates';
+import { resolveResource } from '../delivery/resolveResource';
 import { appWorkspaceApi } from './api';
 import { homeNotice } from './report/homeNotice';
 import WorkspaceInitialization from './WorkspaceInitialization';
@@ -26,8 +31,11 @@ import { appWorkspaceAccess } from './permissions';
 import { workspaceRoot } from './queryKeys';
 import {
   outcomes,
+  readinessRows,
+  reportScenario,
   scenarios,
   summarize,
+  withClientChecks,
   type ReadinessRequest,
   type ReadinessItem,
   type ReadinessResult,
@@ -54,6 +62,10 @@ const locations = {
   PLUGINS: '插件与脚本',
   INITIALIZE: '资料初始化',
   REPORT: '报表设计',
+  RULE: '转换规则',
+  PRINT: '打印模板',
+  STORAGE: '存储配置',
+  NONE: '—',
   HOME: '首页编排',
   FIELD: '字段权限',
 };
@@ -108,9 +120,19 @@ export default function WorkspaceReadiness({
   const [billKey, setBill] = useState<string>();
   const [reportKey, setReport] = useState<string>();
   const [fieldTarget, setFieldTarget] = useState<ReadinessItem>();
-  const statistics = scenario === 'REPORT' || scenario === 'DRILL' || scenario === 'HOME';
-  const objectKey = statistics ? reportKey : billKey;
+  const [taskKey, setTaskKey] = useState<string>();
+  const [source, setSource] = useState<string>();
+  const [printTarget, setPrintTarget] = useState<ReadinessItem>();
+  const [focused, setFocused] = useState<string>();
+  const statistics = reportScenario(scenario);
+  const manual = scenario === 'MANUAL';
+  const printing = scenario === 'BILL_PRINT' || scenario === 'REPORT_PRINT';
+  const selection = statistics ? reportKey : billKey;
+  const objectKey = manual ? source : selection;
+  const taskName = printing ? '检查模板' : '检查命令';
+  const taskPlaceholder = printing ? '全部来源模板' : '选择自定义操作';
   const canReport = access.reports.catalog && access.reports.read;
+  const canPrint = access.reports.catalog && access.reports.print;
   const canHome = canReport && access.reports.home;
   const [person, setPerson] = useState<{ id: string; name: string }>();
   const [organization, setOrganization] = useState<string>();
@@ -120,13 +142,16 @@ export default function WorkspaceReadiness({
   const canInitialize = !!currentOrg && access.initialize;
   const [exceptions, setExceptions] = useState(false);
   const [request, setRequest] = useState<ReadinessRequest>({ application, scenario: 'CONFIG' });
-  const [choices, setChoices] = useState<Pick<ReadinessResult, 'objects' | 'reports'>>({
+  const [choices, setChoices] = useState<Pick<ReadinessResult, 'objects' | 'reports' | 'tasks'>>({
     objects: [],
     reports: [],
   });
   const permission = usePermissionAccess(userAccess.prefix);
   const role = usePermissionAccess(roleAccess.prefix);
   const number = usePermissionAccess(numberRuleAccess.prefix);
+  const storage = usePermissionAccess(fileConfigAccess.prefix);
+  const canInspectStorage = storage.can(fileConfigAccess.permissions.detail);
+  const navigation = useRef<AbortController | null>(null);
   const personnel =
     scenario !== 'CONFIG' && permission.can(userAccess.permissions.effectivePermissions);
   const userId = personnel ? person?.id : undefined;
@@ -138,21 +163,29 @@ export default function WorkspaceReadiness({
     : undefined;
   const dirty =
     request.objectKey !== objectKey ||
+    request.taskKey !== taskKey ||
     request.scenario !== scenario ||
     request.userId !== userId ||
     request.orgId !== orgId;
   const result = useQuery({
-    queryKey: [...workspaceRoot, 'readiness', scope, request],
+    queryKey: [...workspaceRoot, 'readiness', scope, canInspectStorage, request],
     queryFn: ({ signal }) => appWorkspaceApi.readiness(request, signal),
+    select: withClientChecks,
     enabled: active && !dirty,
     gcTime: 0,
     meta: { errorPresentation: 'local-initial' },
     retry: false,
   });
   const report = !dirty && !result.error ? result.data : undefined;
-  const needsObject = scenario !== 'CONFIG' && scenario !== 'HOME' && !objectKey;
-  const blocked = needsObject || (!!userId && !orgId);
+  // 切换检查条件或开始复检即使尚未提交新请求，也不能迟到地打开上一份结论的设计器。
+  useEffect(() => () => navigation.current?.abort(), [active, report, result.isFetching]);
+  const needsObject = !manual && scenario !== 'CONFIG' && scenario !== 'HOME' && !objectKey;
+  const needsTask = (manual || scenario === 'COMMAND') && !taskKey;
+  const blocked = needsObject || needsTask || (!!userId && !orgId);
   const catalog = result.data ?? choices;
+  const tasks = (catalog.tasks ?? []).filter(
+    (item) => item.scenario === scenario && (manual || objectKey === item.source),
+  );
   async function retry() {
     if (userId) {
       // 检查失败时任职可能已变化。先刷新选择范围，不能一直重放失效的组织。
@@ -166,12 +199,65 @@ export default function WorkspaceReadiness({
     if (blocked) return;
     if (dirty) {
       // 新条件检查失败时仍允许重新选单，不沿用上一份检查结论。
-      if (result.data) setChoices({ objects: result.data.objects, reports: result.data.reports });
-      setRequest({ application, scenario, objectKey, userId, orgId });
+      setFocused(undefined);
+      if (result.data)
+        setChoices({
+          objects: result.data.objects,
+          reports: result.data.reports,
+          tasks: result.data.tasks,
+        });
+      setRequest({ application, scenario, objectKey, taskKey, userId, orgId });
     } else void result.refetch();
+  }
+  function beginNavigation() {
+    navigation.current?.abort();
+    const controller = new AbortController();
+    navigation.current = controller;
+    return controller.signal;
+  }
+  async function openStorage() {
+    const signal = beginNavigation();
+    try {
+      // 存储配置是独立设置页，按当前有权菜单打开，不构造列表页入口。
+      const menu = await getUserMenusByAppNumber('base');
+      if (signal.aborted) return;
+      const target = findMenuEntry(menu.routes ?? [], 'file_config');
+      if (target?.component !== 'sys/base/file-config' || target.targetType !== 'INTERNAL_PAGE') {
+        feedback.warning('未找到有权打开的存储配置入口');
+        return;
+      }
+      const response = await openMenuItem('base', target);
+      if (response.status === 'failed') feedback.fromError(response.error, '打开存储配置失败');
+      if (response.status === 'capacity-exceeded') feedback.warning('请先关闭部分页面');
+    } catch (failure) {
+      if (!signal.aborted) feedback.fromError(failure, '打开存储配置失败');
+    }
   }
   function action(item: ReadinessItem) {
     const target = item.location;
+    if (target === 'STORAGE' && storage.can(fileConfigAccess.permissions.detail))
+      return () => void openStorage();
+    if (target === 'PRINT' && canPrint && item.version) return () => setPrintTarget(item);
+    const kind = target === 'DESIGN' || target === 'FIELD' ? 'BILL' : target;
+    if (item.version && (kind === 'RULE' || kind === 'BILL' || kind === 'REPORT')) {
+      if (target === 'FIELD' ? !access.fieldAccess : !access.canOpen(kind)) return;
+      return () => {
+        const signal = beginNavigation();
+        // 跨应用下推的目标和字段归目标应用维护，不能使用来源应用查找同名资源。
+        const owner =
+          kind === 'RULE' ? application : item.code.slice(0, item.code.lastIndexOf('.'));
+        void resolveResource(owner, kind, item.code, item.version, signal)
+          .then((resource) => {
+            if (signal.aborted) return;
+            if (target === 'FIELD' && access.inspect(resource)) return setFieldTarget(item);
+            if (access.detail(resource)) access.navigation.open(resource, undefined, item.binding);
+            else feedback.warning('当前无权打开该资源');
+          })
+          .catch((error) => {
+            if (!signal.aborted) feedback.fromError(error, '请返回原任务重新核对');
+          });
+      };
+    }
     if (target === 'REPORT' && canReport) {
       const published = catalog.reports.find((entry) => entry.key === item.code);
       if (published) return () => access.navigation.openReport(application, published.designId);
@@ -199,7 +285,8 @@ export default function WorkspaceReadiness({
         });
     }
   }
-  const columns: ColumnsType<ReadinessItem> = [
+  type Row = ReturnType<typeof readinessRows>[number];
+  const columns: ColumnsType<Row> = [
     {
       title: '结果',
       dataIndex: 'status',
@@ -212,6 +299,8 @@ export default function WorkspaceReadiness({
     { title: '检查项', dataIndex: 'check', width: 112, ellipsis: true },
     { title: '名称', dataIndex: 'name', width: 138, ellipsis: true },
     { title: '编码', dataIndex: 'code', width: 184, ellipsis: true },
+    { title: '版本', dataIndex: 'version', width: 72, ellipsis: true },
+    { title: '配置位置', dataIndex: 'path', width: 202, ellipsis: true },
     { title: '判断依据', dataIndex: 'reason', width: 340, ellipsis: true },
     {
       title: '处理位置',
@@ -222,7 +311,15 @@ export default function WorkspaceReadiness({
         const click = action(item);
         const label = locations[item.location];
         return click ? (
-          <Button size="small" type="link" onClick={click}>
+          <Button
+            size="small"
+            type="link"
+            onClick={() => {
+              navigation.current?.abort();
+              setFocused(item.rowKey);
+              click();
+            }}
+          >
             {label}
           </Button>
         ) : (
@@ -231,9 +328,9 @@ export default function WorkspaceReadiness({
       },
     },
   ];
-  const rows = (report?.items ?? [])
-    .map((item, index) => ({ ...item, rowKey: String(index) }))
-    .filter((item) => !exceptions || item.status !== 'PASS');
+  const rows = readinessRows(report?.items ?? []).filter(
+    (item) => !exceptions || item.status !== 'PASS',
+  );
   const pending = result.isFetching || (!!userId && assignments.isFetching);
   const issue = !dirty ? result.error : null;
   function checkNotice() {
@@ -247,6 +344,11 @@ export default function WorkspaceReadiness({
         key: 'choose',
         title: statistics ? '请选择要核对的报表' : '请选择要核对的单据或资料',
       };
+    if (needsTask)
+      return {
+        key: 'task',
+        title: manual ? '请选择已发布的转换规则' : '请选择该单据的自定义操作',
+      };
     if (blocked) return { key: 'org', title: '请核对该人员的有效任职组织' };
     if (dirty) return { key: 'changed', title: '检查条件已变更，请重新检查' };
   }
@@ -257,7 +359,7 @@ export default function WorkspaceReadiness({
   }
   return (
     <>
-      <ListPage<ReadinessItem>
+      <ListPage<Row>
         title="投用检查"
         access={appWorkspaceAccess}
         loading={pending}
@@ -268,37 +370,78 @@ export default function WorkspaceReadiness({
             <Select
               aria-label="检查场景"
               className="sm-workspace-scenario"
+              virtual={false}
               value={scenario}
               options={Object.entries(scenarios)
                 .filter(([value]) => {
                   if (value === 'HOME') return canHome;
-                  if (value === 'REPORT' || value === 'DRILL') return canReport;
+                  if (value === 'BILL_PRINT') return canPrint;
+                  if (value === 'REPORT_PRINT') return canReport && canPrint;
+                  if (value === 'MANUAL') return access.inspectManual;
+                  if (reportScenario(value)) return canReport;
                   return true;
                 })
                 .map(([value, label]) => ({ value, label }))}
-              onChange={setScenario}
+              onChange={(next) => {
+                setScenario(next);
+                setTaskKey(undefined);
+                setSource(undefined);
+              }}
             />
-            <Select
-              aria-label={statistics ? '检查报表' : '检查对象'}
-              className="sm-workspace-application"
-              allowClear
-              showSearch={{ optionFilterProp: 'search' }}
-              placeholder={objectPlaceholder()}
-              value={objectKey}
-              onChange={statistics ? setReport : setBill}
-              options={(statistics ? catalog.reports : catalog.objects).map(({ name, key }) => ({
-                value: key,
-                label: name,
-                search: name + ' ' + key,
-              }))}
-              optionRender={({ data }) => (
-                <Flex gap={8}>
-                  <span>{data.label}</span>
-                  <span>{data.value}</span>
-                </Flex>
-              )}
-              popupMatchSelectWidth={360}
-            />
+            {!manual && (
+              <Select
+                aria-label={statistics ? '检查报表' : '检查对象'}
+                className="sm-workspace-application"
+                allowClear
+                showSearch={{ optionFilterProp: 'search' }}
+                placeholder={objectPlaceholder()}
+                value={objectKey}
+                onChange={(next) => {
+                  if (statistics) setReport(next);
+                  else setBill(next);
+                  setTaskKey(undefined);
+                }}
+                options={(statistics ? catalog.reports : catalog.objects).map(({ name, key }) => ({
+                  value: key,
+                  label: name,
+                  search: name + ' ' + key,
+                }))}
+                optionRender={({ data }) => (
+                  <Flex gap={8}>
+                    <span>{data.label}</span>
+                    <span>{data.value}</span>
+                  </Flex>
+                )}
+                popupMatchSelectWidth={360}
+              />
+            )}
+            {(manual || scenario === 'COMMAND' || printing) && (
+              <Select
+                aria-label={manual ? '检查规则' : taskName}
+                className="sm-workspace-application"
+                showSearch={{ optionFilterProp: 'search' }}
+                allowClear
+                placeholder={manual ? '选择转换规则' : taskPlaceholder}
+                value={taskKey}
+                disabled={!manual && !objectKey}
+                options={tasks.map((task) => ({
+                  value: task.key,
+                  label: task.name,
+                  search: task.name + ' ' + task.key,
+                }))}
+                optionRender={({ data }) => (
+                  <Flex gap={8}>
+                    <span>{data.label}</span>
+                    <span>{data.value}</span>
+                  </Flex>
+                )}
+                onChange={(key) => {
+                  setTaskKey(key);
+                  if (manual) setSource(tasks.find((task) => task.key === key)?.source);
+                }}
+                popupMatchSelectWidth={360}
+              />
+            )}
             {personnel && (
               <>
                 <PersonSelector
@@ -351,8 +494,19 @@ export default function WorkspaceReadiness({
         total={rows.length}
         columns={columns}
         rowKey="rowKey"
+        selectMode="radio"
+        selectedRowKeys={focused ? [focused] : []}
+        onSelectChange={(keys) => setFocused(keys.length ? String(keys[0]) : undefined)}
         showPagination={false}
       />
+      {printTarget && canPrint && (
+        <PrintTemplates
+          application={application}
+          target={{ key: printTarget.code, publishedVersion: printTarget.version }}
+          access={access.reports}
+          onClose={() => setPrintTarget(undefined)}
+        />
+      )}
       {initializing && canInitialize && currentOrg && (
         <WorkspaceInitialization
           key={JSON.stringify([application, currentOrg, scope])}

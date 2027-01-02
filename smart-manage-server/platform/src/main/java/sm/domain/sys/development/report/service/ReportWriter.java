@@ -142,7 +142,7 @@ class ReportWriter {
                 VALUES (?,?,?,?,?,?,?)
                 """, id, revision, model.name(), model.objectKey(), model.sourceVersion(), encoded, actor);
         }
-        return new ReportDesignVO(id, version, revision, !publish && (state == null || !model.equals(state.released())), model);
+        return new ReportDesignVO(id, version, revision, !publish && (state == null || !model.equals(state.released())), model, null);
     }
 
     Map<String, ReportDefinition> reports(String application) {
@@ -167,6 +167,6 @@ class ReportWriter {
         if (publish) {
             jdbc.update("INSERT INTO t_sys_app_home_version(application,published_version,definition,create_user) VALUES (?,?,?,?)", app, revision, encoded, actor);
         }
-        return new HomeDesignVO(version, revision, !publish && !model.equals(state.released()), model);
+        return new HomeDesignVO(version, revision, !publish && !model.equals(state.released()), model, null);
     }
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { newDefinition } from '../billDesign/model';
+import { compositionStart } from './useComposition';
+import { externalReferences, memberScope } from './memberScope';
 import { preflightIssues } from './archive';
 import { resourceName } from '../delivery/resources';
 import {
@@ -32,6 +34,84 @@ const catalog: Catalog = {
 const selected = { bills: [travel.key, expense.key], rules: [rule.key], reports: [], flows: [] };
 const first = { key: 'createExpense', name: '出差审批', source: travel.key, version: 1, rules: [] };
 const second = { ...first, version: 2, rules: [rule.key] };
+
+describe('工作台制作方案', () => {
+  it('按应用预选正式版，等待同一流程的版本选择，续发保留原版并标记新流程', () => {
+    const options = applicationResources({ ...catalog, flows: [first, second] }, 'demo.office');
+    const start = compositionStart({ composeMode: 'application' }, options, []);
+    expect(start.members).toEqual(selected);
+    expect(start.notice).toContain('多个发布版');
+    const existing = memberScope(
+      selectedResources(options, { ...selected, flows: [first] }),
+      options,
+    );
+    expect(existing.newer).toEqual([second.name + ' V2']);
+    expect(existing.omitted).toContainEqual(
+      expect.objectContaining({ key: travel.key, reason: expect.stringContaining('正式版 V8') }),
+    );
+    expect(existing.rows.find((item) => item.kind === 'FLOW')?.version).toBe(1);
+  });
+  it('单个资源按类型加编码定位，同码流程不会替代转换规则，单据可保留包外资料', () => {
+    const project = { ...expense, key: 'demo.office.project', objectKind: 'MASTER_DATA' as const };
+    const options = applicationResources(
+      {
+        ...catalog,
+        bills: [{ ...travel, references: [project.key] }, expense, project],
+        flows: [first],
+      },
+      'demo.office',
+    );
+    const start = compositionStart(
+      {
+        composeMode: 'resource',
+        composeKind: 'RULE',
+        composeKey: rule.key,
+        composeName: rule.name,
+      },
+      options,
+      [],
+    );
+    expect(start.members).toEqual(selected);
+    const scope = memberScope(selectedResources(options, start.members!), options);
+    expect(externalReferences(scope)).toContainEqual(
+      expect.objectContaining({ key: project.key, preparation: expect.stringContaining('V3') }),
+    );
+    expect(masterDependencies(scope.rows, options).map((item) => item.key)).toEqual([project.key]);
+  });
+  it('按类型判定归属，其他方案的资源不自动接管，续发仍可保留或换版', () => {
+    const managed = ['RULE:' + rule.key];
+    const packaged = { ...catalog, flows: [first], managed };
+    const options = applicationResources(packaged, 'demo.office');
+    const start = compositionStart({ composeMode: 'application' }, options, []);
+    expect(start.members?.rules).toEqual([]);
+    expect(start.members?.flows).toEqual([{ key: first.key, version: first.version }]);
+    expect(selectionError(selectedResources(options, selected))).toContain('其他方案管理');
+    const own = applicationResources(packaged, 'demo.office', { ['RULE:' + rule.key]: 3 });
+    expect(selectionError(selectedResources(own, selected))).toBeUndefined();
+    expect(memberScope(selectedResources(options, start.members!), options).omitted).toContainEqual(
+      expect.objectContaining({
+        key: rule.key,
+        kind: 'RULE',
+        reason: expect.stringContaining('其他方案管理'),
+      }),
+    );
+  });
+  it('超过100项明确提示，不能截断尾部成员后静默交付', () => {
+    const options = applicationResources(
+      {
+        ...catalog,
+        bills: Array.from({ length: 101 }, (_, index) => ({
+          ...expense,
+          key: expense.key + index,
+        })),
+      },
+      'demo.office',
+    );
+    const start = compositionStart({ composeMode: 'application' }, options, []);
+    expect(start.notice).toContain('101');
+    expect(start.members).toBeUndefined();
+  });
+});
 
 describe('方案成员', () => {
   it('模板带入报表、计量规则和目标单据，代码来源仅保留外部依赖', () => {
@@ -71,6 +151,13 @@ describe('方案成员', () => {
       rules: [rule.key],
       flows: [],
     });
+    const scope = memberScope(selectedResources(options, members), options);
+    expect(externalReferences(scope)).toContainEqual(
+      expect.objectContaining({
+        key: codeKey,
+        preparation: expect.stringContaining('批量报表投影和计量读取'),
+      }),
+    );
     expect(publicationVersions(selectedResources(options, members))).toMatchObject({
       'PRINT:demo.office.progress_print': 3,
     });

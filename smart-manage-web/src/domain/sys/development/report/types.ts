@@ -71,6 +71,7 @@ export interface HomeLayout {
 }
 
 export interface Design<Definition> {
+  released?: Definition | null;
   version: number;
   publishedVersion: number;
   changed: boolean;

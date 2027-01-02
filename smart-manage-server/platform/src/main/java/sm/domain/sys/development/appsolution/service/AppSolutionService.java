@@ -1,5 +1,6 @@
 package sm.domain.sys.development.appsolution.service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -73,15 +74,28 @@ public class AppSolutionService {
 
     public SolutionCatalogVO catalog() {
         var objects = bills.list().stream().map(item -> new SolutionMemberVO(item.objectKey(), item.name(), item.version(),
-                null, null, item.changed(), item.objectKind(), item.references(), null)).toList();
+                null, null, item.changed(), item.objectKind(), item.references(), null, List.of(), null, null, item.workflowEnabled())).toList();
         var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(),
-                item.sourceKey(), item.targetKey(), item.changed(), null, List.of(), item.codeKey())).toList();
+                item.sourceKey(), item.targetKey(), item.changed(), null, List.of(), item.codeKey(), List.of(), null,
+                item.codeKey() == null ? null : item.codeKey().equals(item.sourceKey()) ? item.sourceVersion() : item.targetVersion(), false)).toList();
         var designs = objects.stream().map(SolutionMemberVO::key).collect(java.util.stream.Collectors.toSet());
-        var statistics = reports.published().stream().map(item -> new SolutionMemberVO(item.definition().reportKey(), item.definition().name(), item.version(),
-                item.definition().objectKey(), null, item.changed(), null, List.of(), !designs.contains(item.definition().objectKey()) && item.definition().lines() != null ? item.definition().objectKey() : null, item.definition().lines() != null && item.definition().lines().chain() ? List.of(item.definition().lines().ruleNumber()) : List.of(), null)).toList();
+        var statistics = reports.published().stream().map(item -> {
+            var definition = item.definition();
+            var lines = definition.lines();
+            boolean external = lines != null && !designs.contains(definition.objectKey());
+            return new SolutionMemberVO(definition.reportKey(), definition.name(), item.version(), definition.objectKey(), null, item.changed(), null, List.of(),
+                    external ? definition.objectKey() : null, lines != null && lines.chain() ? List.of(lines.ruleNumber()) : List.of(), null, external ? definition.sourceVersion() : null, false);
+        }).toList();
         var templates = prints.published().stream().map(item -> new SolutionMemberVO(item.definition().key(), item.definition().name(), item.version(),
-                item.definition().sourceKey(), null, item.changed(), null, List.of(), null, List.of(), item.definition().purpose())).toList();
-        return new SolutionCatalogVO(objects, conversions, workflows.options(objects), statistics, templates);
+                item.definition().sourceKey(), null, item.changed(), null, List.of(), null, List.of(), item.definition().purpose(), null, false)).toList();
+        var flows = workflows.options(objects);
+        List<String> candidates = new ArrayList<>();
+        objects.forEach(item -> candidates.add("BILL:" + item.key()));
+        conversions.forEach(item -> candidates.add("RULE:" + item.key()));
+        statistics.forEach(item -> candidates.add("REPORT:" + item.key()));
+        templates.forEach(item -> candidates.add("PRINT:" + item.key()));
+        flows.forEach(item -> candidates.add("FLOW:" + item.key()));
+        return new SolutionCatalogVO(objects, conversions, flows, statistics, templates, ledger.managedKeys(candidates));
     }
 
     @BizLog(value = "保存应用方案", recordRequest = false, recordResponse = false)
@@ -98,7 +112,8 @@ public class AppSolutionService {
     public SolutionDownloadVO download(SolutionDownloadForm request) {
         check(request.id() != null, "请选择方案");
         SolutionChecks.release(request.release());
-        return ledger.download(request.id(), request.release());
+        var artifact = ledger.download(request.id(), request.release());
+        return Boolean.TRUE.equals(request.handover()) ? SolutionHandover.describe(archive.parse(artifact.content())) : artifact;
     }
 
     public SolutionPlanVO plan(SolutionPlanForm request) {

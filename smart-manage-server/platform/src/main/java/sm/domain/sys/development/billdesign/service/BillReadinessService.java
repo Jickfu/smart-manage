@@ -33,13 +33,15 @@ public class BillReadinessService {
     private final BillDefinitionCodec codec;
     private final BillFieldAccessService fieldAccess;
     private final BillObjectCatalogService catalog;
+    private final BillPlugins plugins;
+    private final BillObjectDefinitions definitions;
     private final sm.domain.sys.development.billdesign.contract.BillProjection projection;
 
     public Statistic inspectProjection(String key, int version, java.util.Set<String> fields, Long orgId, Long userId) {
         var descriptor = catalog.describe(key);
         check(descriptor.version() == version && projection.supports(descriptor), "来源单据已换版或缺少批量查询能力");
         if ("CODE".equals(descriptor.definitionSource())) {
-            return new Statistic(descriptor.name(), null, null, true);
+            return new Statistic(descriptor.name(), null, null, true, true);
         }
         var model = codec.read(designs.designRelease(key).definition());
         var access = userId == null ? BillFieldAccess.UNRESTRICTED : fieldAccess.resolve(model, orgId, userId);
@@ -47,7 +49,62 @@ public class BillReadinessService {
         return new Statistic(model.name(), model.dataPolicy(), unavailable.map(BillDefinitionForm.Field::name).orElse(null), unavailable.isEmpty());
     }
 
-    public record Statistic(String sourceName, BillDataPolicy policy, String metricName, boolean readable) {
+    public record Command(String source, String key, String name, int version) {
+    }
+
+    public record ServiceStep(String id, String handler, String entity, boolean preparation) {
+    }
+
+    public record CommandCheck(String permission, boolean allowed, List<ServiceStep> steps) {
+    }
+
+    public record Client(String id, String key, String event) {
+    }
+
+    /** 仅取正式操作入口。不能从草稿补回已下线的命令或服务。 */
+    public List<Command> commands(String application) {
+        return designs.registeredReleases(application + ".").stream().filter(item -> item.definition() != null)
+                .flatMap(item -> BillActions.custom(codec.read(item.definition())).stream().filter(command -> Boolean.TRUE.equals(command.enabled()))
+                        .map(command -> new Command(item.key(), command.id(), command.name(), item.version())))
+                .toList();
+    }
+
+    /** 直接复用已核对的发布模型，避免配置检查为每个对象重复加载一次完整快照。 */
+    private static List<Client> clients(BillDefinitionForm model) {
+        return model.plugins().stream().filter(item -> item.enabled() && (item.event().startsWith("form.") || item.event().startsWith("list.")))
+                .map(item -> new Client(item.id(), item.key(), item.event())).toList();
+    }
+
+    /** 按目标任职核对主操作与所有步骤的输入输出，绝不调用处理器。 */
+    public CommandCheck command(String key, String id, Long orgId, Long userId) {
+        var model = codec.read(designs.designRelease(key).definition());
+        var command = BillActions.custom(model).stream().filter(item -> item.id().equals(id) && Boolean.TRUE.equals(item.enabled())).findFirst();
+        check(command.isPresent(), "命令已停用或移除，请重新选择");
+        var selected = command.orElseThrow();
+        plugins.commands.validate(model);
+        var catalog = plugins.commands.catalog().stream().collect(java.util.stream.Collectors.toMap(item -> item.key(), item -> item.preparation()));
+        var steps = new ArrayList<ServiceStep>();
+        steps.add(new ServiceStep(selected.id(), selected.handler(), null, catalog.get(selected.handler())));
+        if (selected.steps() != null) {
+            selected.steps().forEach(step -> steps.add(new ServiceStep(step.id(), step.handler(), step.entityId(), catalog.get(step.handler()))));
+        }
+        var fields = userId == null ? BillFieldAccess.UNRESTRICTED : fieldAccess.resolve(model, orgId, userId);
+        return new CommandCheck(selected.permission(), plugins.commands.allowed(selected, fields), List.copyOf(steps));
+    }
+
+    /** 与跨单据运行目录采用相同的应用边界。同应用可按上线后的发布版预测。 */
+    public BillDescriptor dependency(String owner, String key) {
+        return definitions.describeReference(owner, key);
+    }
+
+    public BillFieldAccess fields(String key, Long orgId, long userId) {
+        return fieldAccess.resolve(codec.read(designs.designRelease(key).definition()), orgId, userId);
+    }
+
+    public record Statistic(String sourceName, BillDataPolicy policy, String metricName, boolean readable, boolean code) {
+        public Statistic(String sourceName, BillDataPolicy policy, String metricName, boolean readable) {
+            this(sourceName, policy, metricName, readable, false);
+        }
     }
 
     /** 仅检查报表运行用到的正式定义与指标，保留开发中应用的上线预测。不能调用会锁单的运行查询。 */
@@ -94,7 +151,12 @@ public class BillReadinessService {
 
     public record ObjectInfo(String key, String name, int version, boolean master, List<String> operations, BillDataPolicy policy,
             boolean automatic, boolean numberReady, Boolean attachmentRequired, boolean attachmentReady, boolean workflow,
-            List<Reference> references, boolean hasServerPlugins) {
+            List<Reference> references, boolean hasServerPlugins, List<Client> clients) {
+        public ObjectInfo(String key, String name, int version, boolean master, List<String> operations, BillDataPolicy policy,
+                boolean automatic, boolean numberReady, Boolean attachmentRequired, boolean attachmentReady, boolean workflow,
+                List<Reference> references, boolean hasServerPlugins) {
+            this(key, name, version, master, operations, policy, automatic, numberReady, attachmentRequired, attachmentReady, workflow, references, hasServerPlugins, List.of());
+        }
     }
 
     public record Reference(String key, String name, boolean master, boolean code, boolean saveRequired, boolean submitRequired) {
@@ -119,7 +181,7 @@ public class BillReadinessService {
         BillActions.custom(model).stream().filter(command -> Boolean.TRUE.equals(command.enabled())).forEach(command -> operations.add(command.permission()));
         return new ObjectInfo(key, model.name(), release.version(), model.hasMasterData(), List.copyOf(operations), model.dataPolicy(),
                 model.numbering() != null, confirmed.numberReady(), model.attachments() == null ? null : model.attachments().requiredOnSubmit(), confirmed.attachmentReady(),
-                model.workflowEnabled(), targets, server);
+                model.workflowEnabled(), targets, server, clients(model));
     }
 
     public void requireWorkflow() {

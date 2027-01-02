@@ -194,5 +194,6 @@
 - [4M 基础资料引用、跨实体联动与列表查询提案](./proposals/reference-and-linkage.md)
 - [4N 完整应用样板与跨环境交付验证提案](./proposals/application-delivery-validation.md)
 - [4O–4Q 采购业务链、操作服务与报表打印提案](./proposals/procurement-business-chain.md)
+- [4R 完整应用制作、跨环境升级与投用验收提案](./proposals/application-delivery-readiness.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

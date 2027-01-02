@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App, ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { printApi, type PrintDesign, type PrintTemplate } from './api';
+import * as designFile from '../delivery/designFile';
 import * as graphics from './graphics';
 import PrintTemplates from './PrintTemplates';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
@@ -60,7 +62,8 @@ function input(label: string) {
   return item;
 }
 
-async function open(key: string) {
+async function open(key: string, saved?: PrintDesign, canSave = true) {
+  if (saved) client.setQueryData(['printTemplates', application, saved.definition.key], [saved]);
   client.setQueryData(['printTemplates', application], []);
   client.setQueryData(['printSources', application], { sources: [], reports: [] });
   await act(async () =>
@@ -75,7 +78,14 @@ async function open(key: string) {
               <PrintTemplates
                 key={key}
                 application={application}
-                access={access}
+                access={{ ...access, savePrint: canSave }}
+                target={
+                  saved && {
+                    key: saved.definition.key,
+                    publishedVersion: saved.publishedVersion,
+                    managed: true,
+                  }
+                }
                 onClose={() => undefined}
               />
             </OperationConfirmProvider>
@@ -84,7 +94,7 @@ async function open(key: string) {
       </QueryClientProvider>,
     ),
   );
-  await act(async () => button('新建模板').click());
+  if (!saved) await act(async () => button('新建模板').click());
 }
 
 async function select(label: string, file: File) {
@@ -192,4 +202,97 @@ it('取消导入、读图失败和卸载后均不保留旧任务', async () => {
   await act(async () => task.resolve(png));
   expect(input('标题').disabled).toBe(false);
   expect(host.querySelector('img[alt="页眉标识"]')).toBeNull();
+});
+
+const released: PrintTemplate = {
+  key: application + '.summary',
+  name: '费用清单',
+  sourceKey: application + '.expense',
+  sourceVersion: 1,
+  purpose: 'BILL',
+  enabled: true,
+  preferred: true,
+  paper: 'A4',
+  landscape: false,
+  margin: 12,
+  fontSize: 10,
+  rowHeight: 24,
+  title: '原版',
+  footer: '',
+  watermark: '',
+  repeatHeader: true,
+  pagePerBill: true,
+  pagePerGroup: false,
+  hideEmpty: true,
+  subtotal: false,
+  head: ['actual'],
+  columns: [],
+  children: [],
+};
+const saved: PrintDesign = {
+  definition: { ...released, title: '服务器草稿' },
+  version: 4,
+  publishedVersion: 1,
+  changed: true,
+  released,
+};
+
+it('按键定位受管模板，另行备份服务器草稿，确认载入正式版不执行保存或发布', async () => {
+  const compare = vi.spyOn(printApi, 'compare').mockResolvedValue(saved);
+  const backup = vi.spyOn(designFile, 'downloadDesignFile').mockImplementation(() => undefined);
+  const save = vi
+    .spyOn(printApi, 'save')
+    .mockResolvedValue({ ...saved, definition: released, version: 5, changed: false });
+  const publish = vi.spyOn(printApi, 'publish');
+  await open('managed', saved);
+  const title = input('标题');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      title,
+      '浏览器修改',
+    );
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('备份已存草稿').click());
+  expect(compare).toHaveBeenCalledWith(application, released.key, expect.any(AbortSignal));
+  expect(JSON.parse(backup.mock.calls[0]![0])).toEqual({
+    version: 0,
+    definition: saved.definition,
+  });
+  await act(async () => button('核对已发布版本').click());
+  expect(host.textContent).toContain('服务器草稿');
+  expect(host.textContent).toContain('原版');
+  expect(title.value).toBe('浏览器修改');
+  await act(async () => button('恢复已发布版本').click());
+  const confirm = Array.from(document.querySelectorAll('button')).find(
+    (node) => node.textContent === '载入正式版',
+  );
+  expect(document.body.textContent).toContain('将替换当前未保存的编辑');
+  await act(async () => confirm!.click());
+  expect(title.value).toBe('原版');
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => button('保存').click());
+  expect(save).toHaveBeenCalledWith({ version: 4, definition: released, restoreVersion: 1 });
+  expect(publish).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('核对已发布版本');
+});
+
+it('并发修改后拒绝备份和恢复，只有查看权限时不提供恢复或发布', async () => {
+  const compare = vi.spyOn(printApi, 'compare').mockResolvedValue({ ...saved, version: 5 });
+  const backup = vi.spyOn(designFile, 'downloadDesignFile').mockImplementation(() => undefined);
+  await open('changed', saved);
+  await act(async () => button('核对已发布版本').click());
+  await act(async () => button('备份已存草稿').click());
+  expect(backup).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('恢复已发布版本');
+  compare.mockResolvedValue(saved);
+  await open('readonly', saved, false);
+  await act(async () => button('核对已发布版本').click());
+  expect(host.textContent).toContain('本地正式版');
+  expect(host.textContent).not.toContain('恢复已发布版本');
+  expect(
+    Array.from(host.querySelectorAll('button')).some(
+      (node) => node.textContent === '发布' || node.textContent === '保存',
+    ),
+  ).toBe(false);
 });

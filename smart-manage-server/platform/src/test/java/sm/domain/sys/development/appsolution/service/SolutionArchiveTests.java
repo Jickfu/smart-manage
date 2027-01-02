@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -37,6 +38,50 @@ class SolutionArchiveTests {
     private static final String LINEAGE = "572a534b-263a-4c55-beac-160dc7bb3701";
     private final JsonMapper json = JsonMapper.builder().build();
     private final SolutionArchive archive = new SolutionArchive(json);
+
+    @Test
+    void handoverShowsTheOriginalArtifactWithoutLocalDatabaseIdsOrInternalDefinitions() {
+        var bytes = export();
+        var file = SolutionHandover.describe(archive.parse(bytes));
+        assertThat(file.filename()).isEqualTo("travel-1.10.0-handover.txt");
+        assertThat(new String(file.content(), java.nio.charset.StandardCharsets.UTF_8))
+                .contains(LINEAGE, SolutionArchive.hash(bytes), "差旅样板", "demo.office.travel V8 → demo.office.expense V3", "不携带应用目录")
+                .doesNotContain("objectKey", "schemaVersion");
+    }
+
+    @Test
+    void handoverRequiresDisabledBindingsToBeRegisteredWithoutAskingForRuntimeGrants() throws IOException {
+        var files = files();
+        var manifest = (ObjectNode) json.readTree(files.get(HEADER));
+        var bill = (ObjectNode) json.readTree(files.get(TRAVEL));
+        var commands = bill.putArray("commands");
+        commands.addObject().put("id", "estimate").put("operation", "custom").put("enabled", false).put("handler", "estimate.v1")
+                .putArray("steps").addObject().put("id", "convert").put("handler", "convert.v2");
+        commands.addObject().put("id", "check").put("operation", "custom").put("enabled", true).put("handler", "check.v1");
+        bill.putArray("plugins").addObject().put("key", "travel.v1").put("enabled", false);
+        files.put(TRAVEL, json.writeValueAsBytes(bill));
+        ((ObjectNode) manifest.at("/members/0")).put("schemaVersion", 11).put("digest", SolutionArchive.hash(files.get(TRAVEL)));
+        var rule = (ObjectNode) json.readTree(files.get(RULE));
+        rule.putArray("plugins").addObject().put("key", "expense.v2").put("enabled", false);
+        files.put(RULE, json.writeValueAsBytes(rule));
+        ((ObjectNode) manifest.at("/members/2")).put("digest", SolutionArchive.hash(files.get(RULE)));
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+
+        var file = SolutionHandover.describe(archive.parse(zip(files)));
+        String disabled = "（已停用，仍须登记，无需为此启用或授权）";
+        assertThat(new String(file.content(), java.nio.charset.StandardCharsets.UTF_8))
+                .contains("操作 estimate · 核对处理器 estimate.v1" + disabled, "操作 estimate · 服务步骤 convert · convert.v2" + disabled,
+                        "demo.office.travel · 核对插件 travel.v1" + disabled, "createExpense · 核对插件 expense.v2" + disabled,
+                        "操作 check · 授权并核对处理器 check.v1")
+                .doesNotContain("授权并核对处理器 estimate.v1", "check.v1" + disabled);
+    }
+
+    @Test
+    void cycleExplainsTheLoopWithoutListingUnrelatedDependents() {
+        var blocked = Map.of("consumer", Set.of("left"), "left", Set.of("right"), "right", Set.of("left"));
+        var error = assertThrows(BizException.class, () -> SolutionPlanner.order(blocked, key -> key));
+        assertThat(error.getMsg()).contains("left → right → left").doesNotContain("consumer");
+    }
 
     @Test
     void exportsReproducibleDefinitionsWithOriginalVersionsAndNoDatabaseIds() {
@@ -408,6 +453,8 @@ class SolutionArchiveTests {
         var external = bundle.rule(bundle.manifest().ofKind(SolutionPackage.RULE).getFirst());
         assertThat(external.item()).isEqualTo(item);
         assertThat(external.externalCodes()).isEqualTo(rule.externalCodes());
+        assertThat(new String(SolutionHandover.describe(bundle).content(), java.nio.charset.StandardCharsets.UTF_8))
+                .contains(code + " V2", "CODE:ROWS:CREATE_DRAFT,PREPARE_DRAFT,QUERY,READ,ROW_RECEIPT");
         var altered = files(bytes);
         var manifest = (ObjectNode) json.readTree(altered.get(HEADER));
         ((ObjectNode) manifest.at("/members/1/referenceSources")).remove(code);

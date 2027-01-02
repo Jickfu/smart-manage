@@ -16,6 +16,7 @@ import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Endpoint;
 import sm.domain.sys.development.billconversion.util.ConversionJson;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.common.DraftConflict;
 import sm.domain.sys.development.formula.contract.FormulaCalls;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -134,7 +135,7 @@ public class ConversionDeliveryService implements ConversionDelivery {
         }
         if (local != null && (!localDraft || local.publishedVersion() > 0)) {
             check(local.sourceKey().equals(item.sourceKey()) && local.targetKey().equals(item.targetKey()), "已保存的规则不能修改源、目标对象：" + item.number());
-            check(localDraft || local.publishedVersion() > 0 && !local.changed(), "转换规则有未发布的草稿：" + item.number());
+            DraftConflict.require(localDraft || local.publishedVersion() > 0 && !local.changed(), local.publishedVersion(), "转换规则有未发布的草稿：" + item.number());
             var installed = localDraft ? json.readValue(local.definition(), ConversionSnapshot.class) : publishedSnapshot(local);
             previousVersion = local.publishedVersion();
             previous = json.writeValueAsString(installed.rule());

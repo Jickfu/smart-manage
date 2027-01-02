@@ -95,9 +95,6 @@ public interface BillConversionMapper extends BaseMapper<BillConversionEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<String> affected(@Param("keys") Set<String> keys);
 
-    @Select("SELECT name=#{name} AND definition=#{draft} FROM t_sys_bill_conversion_release WHERE rule_id=#{id} AND published_version=#{publishedVersion}")
-    Boolean matchesRelease(BillConversionEntity entity);
-
     @Insert("""
         INSERT INTO t_sys_bill_conversion_release (id,rule_id,published_version,name,definition,create_user)
         VALUES (#{id},#{rule.id},#{rule.publishedVersion},#{rule.name},#{rule.draft},#{userId})

@@ -13,11 +13,19 @@ public final class PrintForms {
     }
 
     @Schema(description = "按应用列出打印模板")
-    public record Application(@Schema(description = "应用编码") String application) {
+    public record Application(@Schema(description = "应用编码") String application,
+            @Schema(description = "比较或备份指定模板时传入完整编码") String key) {
+        public Application(String application) {
+            this(application, null);
+        }
     }
 
     @Schema(description = "保存或预览版式")
-    public record Draft(@Schema(description = "当前并发版本，新建为零") int version, @Schema(description = "版式") PrintTemplate definition) {
+    public record Draft(@Schema(description = "当前并发版本，新建为零") int version, @Schema(description = "版式") PrintTemplate definition,
+            @Schema(description = "载入正式版后单独保存时核对的本地发布版本") Integer restoreVersion) {
+        public Draft(int version, PrintTemplate definition) {
+            this(version, definition, null);
+        }
     }
 
     @Schema(description = "发布模板草稿")

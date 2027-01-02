@@ -51,11 +51,17 @@ class ConversionPlanning {
     }
 
     ConversionCompiler.Plan compile(ConversionSnapshot snapshot, List<Probe> probes, List<ConversionIssueVO> issues) {
-        var plan = compiler.compile(snapshot.rule(), snapshot.source(), snapshot.target(), probes, issues);
-        plugins.validate(snapshot, issues);
+        var plan = compileDefinition(snapshot, probes, issues);
         if (issues.isEmpty()) {
             ConversionConstants.validate(gateway, snapshot, issues);
         }
         return issues.isEmpty() ? plan : null;
+    }
+
+    /** 投用检查只核对结构、表达式和已登记扩展。固定资料的实际可读性留给执行身份检查。 */
+    ConversionCompiler.Plan compileDefinition(ConversionSnapshot snapshot, List<Probe> probes, List<ConversionIssueVO> issues) {
+        var plan = compiler.compile(snapshot.rule(), snapshot.source(), snapshot.target(), probes, issues);
+        plugins.validate(snapshot, issues);
+        return plan;
     }
 }

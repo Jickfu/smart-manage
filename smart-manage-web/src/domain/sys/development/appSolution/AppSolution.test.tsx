@@ -24,7 +24,12 @@ import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import { permissionQueryKeys } from '@/domain/sys/base/permission/queryKeys';
 import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { quickLaunchQueryKeys } from '@/domain/sys/base/user/quickLaunchApi';
+import { appAccess } from '@/domain/sys/base/app/permissions';
+import { billObjectAccess } from '../billObject/permissions';
+import { billConversionAccess } from '../billConversion/permissions';
+import { printApi } from '../billPrint/api';
 import { billDesignAccess } from '../billDesign/permissions';
+import { appWorkspaceApi } from '../appWorkspace/api';
 import { appWorkspaceAccess } from '../appWorkspace/permissions';
 import workspacePages from '../appWorkspace/pageRegistration';
 import { billDesignApi } from '../billDesign/api';
@@ -118,6 +123,14 @@ beforeEach(() => {
     avatar: '',
   });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  for (const access of [
+    appWorkspaceAccess,
+    menuAccess,
+    appAccess,
+    billObjectAccess,
+    billConversionAccess,
+  ])
+    client.setQueryData(['current-user-permissions', access.prefix], []);
   for (const access of [appSolutionAccess, billDesignAccess])
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   client.setQueryData(appSolutionKeys.catalog(), {
@@ -193,7 +206,7 @@ async function click(target: HTMLElement) {
   await act(async () => target.click());
 }
 
-async function choosePackage() {
+async function choosePackage(expected = '创建表 t_demo_travel') {
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, 'files', {
     configurable: true,
@@ -202,8 +215,173 @@ async function choosePackage() {
   await act(async () => {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await waitFor(() => expect(document.body.textContent).toContain('创建表 t_demo_travel'));
+  await waitFor(() => expect(document.body.textContent).toContain(expected));
 }
+
+it('制作时先查看最近发布版，续发编辑原方案，预选新建与该方案身份无关', async () => {
+  const context = {
+    application: solution.application,
+    intent: 'compose',
+    revision: 'r1',
+    composeGroup: '10',
+    composeGroupName: '差旅',
+    composeKind: 'RULE',
+    composeKey: rule.key,
+    composeName: rule.name,
+  };
+  const list = vi
+    .spyOn(appSolutionApi, 'listPage')
+    .mockResolvedValue({ pageNum: 1, pageSize: 20, total: 1, records: [solution] });
+  const add = vi.spyOn(useWorkbenchStore.getState(), 'openAddNewTab').mockReturnValue('opened');
+  const open = vi.spyOn(useWorkbenchStore.getState(), 'openBillTab').mockReturnValue('opened');
+  await render(<AppSolutionListPage {...app} context={context} />);
+  await waitFor(() => expect(buttons('续发')).toHaveLength(1));
+  expect(list.mock.calls[0]?.[0].application).toBe(solution.application);
+  expect(host.textContent).toContain(release.release);
+  await click(buttons('续发')[0]!);
+  expect(open).toHaveBeenCalledWith(
+    app.appNumber,
+    componentKeys.appSolutionEdit,
+    solution.id,
+    OperationType.EDIT,
+  );
+  for (const [label, mode] of [
+    ['按应用新建', 'application'],
+    ['按分组新建', 'group'],
+    ['从所选资源新建', 'resource'],
+  ] as const) {
+    await click(buttons(label)[0]!);
+    expect(add).toHaveBeenLastCalledWith(app.appNumber, componentKeys.appSolutionEdit, {
+      ...context,
+      composeMode: mode,
+    });
+  }
+});
+
+it('按分组预选读取可见种类的完整结果，补齐跨组依赖并显示排除原因', async () => {
+  const context = {
+    application: solution.application,
+    composeMode: 'group',
+    composeGroup: '10',
+    composeGroupName: '差旅',
+    composeKinds: 'RULE',
+  };
+  const list = vi.spyOn(appWorkspaceApi, 'listPage').mockImplementation(async (params) => ({
+    pageNum: params.pageNum,
+    pageSize: 1,
+    total: 2,
+    records: [
+      {
+        application: solution.application,
+        kind: 'RULE',
+        resourceId: String(params.pageNum),
+        number: params.pageNum === 1 ? 'draft' : rule.key,
+        name: params.pageNum === 1 ? '未发规则' : rule.name,
+        status: params.pageNum === 1 ? 'DRAFT' : 'PUBLISHED',
+      },
+    ],
+  }));
+  await render(
+    <AppSolutionEditPage
+      {...app}
+      context={context}
+      componentKey={componentKeys.appSolutionEdit}
+      operationType={OperationType.ADDNEW}
+    />,
+  );
+  await waitFor(() => expect(host.textContent).toContain(rule.name));
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(list.mock.calls[1]?.[0]).toMatchObject({
+    application: solution.application,
+    groupId: '10',
+    kind: 'RULE',
+    pageNum: 2,
+  });
+  expect(host.textContent).toContain('单据 2');
+  expect(host.textContent).toContain('分组「差旅」');
+  const omitted = [...host.querySelectorAll<HTMLElement>('[role="button"]')].find((item) =>
+    item.textContent?.includes('未交付项'),
+  );
+  await click(omitted!);
+  expect(host.textContent).toContain('只有草稿');
+  expect(host.textContent).toContain('未发规则');
+});
+
+it('续发和确认只补列工作台可见的目录外资源，权限收回后移除草稿名称', async () => {
+  const authorization = ['current-user-permissions', appWorkspaceAccess.prefix];
+  const permissions = appWorkspaceAccess.permissions;
+  const list = vi.spyOn(appWorkspaceApi, 'listPage').mockResolvedValue({
+    pageNum: 1,
+    pageSize: 100,
+    total: 2,
+    records: [
+      {
+        application: solution.application,
+        kind: 'BILL',
+        resourceId: '3',
+        number: 'demo.office.new',
+        name: '未发布预算申请',
+        status: 'DRAFT',
+      },
+      {
+        application: solution.application,
+        kind: 'BILL',
+        resourceId: '4',
+        number: travel.key,
+        name: travel.name,
+        status: 'PUBLISHED',
+      },
+    ],
+  });
+  await renderDetail();
+  await waitFor(() => expect(host.textContent).toContain('仅核对方案目录'));
+  expect(list).not.toHaveBeenCalled();
+  await act(async () => {
+    client.setQueryData(authorization, [permissions.list, permissions.catalog, permissions.groups]);
+  });
+  await waitFor(() => expect(host.textContent).toContain('未交付项（1）'));
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(list.mock.calls[0]?.[0]).toMatchObject({
+    application: solution.application,
+    kind: 'BILL',
+  });
+  await click(buttons('发布版本')[0]!);
+  const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (item) => item.textContent === '未交付项与现场准备',
+  );
+  await click(tab!);
+  const panel = [...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="button"]')].find(
+    (item) => item.textContent?.includes('未交付项（1）'),
+  );
+  await click(panel!);
+  await waitFor(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('未发布预算申请'),
+  );
+  await act(async () => {
+    client.setQueryData(authorization, []);
+  });
+  await waitFor(() => expect(document.body.textContent).not.toContain('未发布预算申请'));
+  expect(buttons('确认发布')[0]?.disabled).toBe(false);
+});
+
+it('必审单据没有可用流程时可先维护成员，不允许发布，也不显示无权下载的说明', async () => {
+  const permissions = appSolutionAccess.permissions;
+  client.setQueryData(
+    ['current-user-permissions', appSolutionAccess.prefix],
+    [permissions.catalog, permissions.detail, permissions.publish, permissions.save],
+  );
+  client.setQueryData(appSolutionKeys.catalog(), {
+    bills: [{ ...travel, workflowEnabled: true }, expense],
+    rules: [rule],
+    reports: [],
+    flows: [],
+  });
+  await renderDetail();
+  await waitFor(() => expect(host.textContent).toContain('请为审批单据选入已发布流程'));
+  expect(buttons('发布版本')[0]?.disabled).toBe(true);
+  expect(buttons('下载说明')).toHaveLength(0);
+  expect(buttons('1.0.0')).toHaveLength(0);
+});
 
 it('工作台安装意图按导航修订只自动打开一次', async () => {
   vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue({
@@ -619,6 +797,15 @@ it('发布历史按方案和历史版本直接下载原始 ZIP 文件流', async
     { responseType: 'blob' },
   );
   expect(download.mock.calls[0]![0]).toBe(archive);
+  const text = new Blob(['交接说明'], { type: 'text/plain' });
+  post.mockResolvedValue({ data: text });
+  await click(buttons('下载说明')[0]!);
+  await waitFor(() => expect(download).toHaveBeenLastCalledWith(text, 'trip-1.0.0-handover.txt'));
+  expect(post).toHaveBeenLastCalledWith(
+    '/sys/development/app-solution/download',
+    { id: solution.id, release: release.release, handover: true },
+    { responseType: 'blob' },
+  );
 });
 
 it('目录已绑定应用首页时，遗漏首页依赖的报表会阻止发布并标明所缺的报表编码', async () => {
@@ -794,6 +981,40 @@ function showWorkspaceMenu() {
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   }
 }
+
+it('阻断项只凭资源权限开放核对，按方案目标与稳定编码请求模板，过期版本不能进入编辑', async () => {
+  showWorkspaceMenu();
+  for (const access of [billObjectAccess, billConversionAccess, appAccess])
+    client.setQueryData(['current-user-permissions', access.prefix], ['*']);
+  const permissions = ['current-user-permissions', appWorkspaceAccess.prefix];
+  client.setQueryData(
+    permissions,
+    Object.values(appWorkspaceAccess.permissions).filter(
+      (code) => code !== appWorkspaceAccess.permissions.printTemplates,
+    ),
+  );
+  const compare = vi.spyOn(printApi, 'compare').mockRejectedValue(new Error('模板已被移除'));
+  vi.spyOn(appWorkspaceApi, 'reportCatalog').mockResolvedValue({ sources: [], reports: [] });
+  const issue = '打印模板含未发布的现场修改';
+  const key = plan.application + '.arrival';
+  plan.issues = [issue];
+  plan.conflicts = [
+    { kind: 'PRINT', key, sourceVersion: 2, localVersion: 1, code: 'DRAFT', reason: issue },
+  ];
+  await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
+  await choosePackage(issue);
+  expect(buttons('核对草稿')).toHaveLength(0);
+  expect(compare).not.toHaveBeenCalled();
+  await act(async () => {
+    client.setQueryData(permissions, ['*']);
+  });
+  await waitFor(() => expect(buttons('核对草稿')).toHaveLength(1));
+  await click(buttons('核对草稿')[0]!);
+  await waitFor(() =>
+    expect(compare).toHaveBeenCalledWith(plan.application, key, expect.any(AbortSignal)),
+  );
+  expect(buttons('保存')).toHaveLength(0);
+});
 
 it('首次创建需明确确认，展示目录来源与现场变更', async () => {
   plan.directory = {
@@ -1048,6 +1269,9 @@ it('安装已回滚且刷新执行记录失败时不提示操作成功', async (
   await click(buttons('安装').at(-1)!);
   await waitFor(() => expect(document.body.textContent).toContain('方案已回滚'));
   expect(document.body.textContent).toContain('安装失败，执行记录刷新失败');
+  expect(document.body.textContent).toContain('原计划，未提交');
+  expect(document.body.textContent).toContain('计划操作');
+  expect(document.body.textContent).not.toContain('执行详情');
   expect(document.body.textContent).not.toContain('操作已成功');
   expect(buttons('重新预检')).toHaveLength(1);
 });
@@ -1070,7 +1294,13 @@ it('更高版本沿用全部成员时仍须确认切换方案版本', async () =
   plan.previous = '0.9.0';
   plan.items = plan.items.map((item) => ({ ...item, action: 'KEEP', previousVersion: 1 }));
   await render(<InstallDialog appNumber={app.appNumber} open canInstall onClose={vi.fn()} />);
-  await choosePackage();
+  await choosePackage('沿用现有资源（1）');
+  expect(document.body.textContent).not.toContain('创建表 t_demo_travel');
+  const group = Array.from(document.querySelectorAll<HTMLElement>('[role=button]')).find((node) =>
+    node.textContent?.includes('沿用现有资源（1）'),
+  );
+  await click(group!);
+  expect(document.body.textContent).toContain('创建表 t_demo_travel');
   await click(buttons('升级')[0]!);
   expect(document.body.textContent).toContain('沿用现有资源并升级方案版本');
 });

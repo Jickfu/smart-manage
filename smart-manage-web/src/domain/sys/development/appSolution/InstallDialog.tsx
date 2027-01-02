@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import ConflictEditor from './ConflictEditor';
+import type { Repair } from './ConflictDetails';
 import { Alert, Button, Flex, Spin, Upload } from 'antd';
 import InboxOutlined from '@ant-design/icons/InboxOutlined';
 import { backfillIssue } from '../delivery/evolution';
@@ -28,6 +31,7 @@ export function InstallDialog({
   canInstall: boolean;
   onReview?: (source: ReviewSource) => void;
 }) {
+  const [repair, setRepair] = useState<Repair>();
   const feedback = useOperationFeedback();
   const design = useDesignCatalog(open);
   const plan = useCommandMutation({
@@ -67,6 +71,7 @@ export function InstallDialog({
   const change = current?.result.previous ? '升级' : '安装';
   const action = current?.result.previous === current?.result.release ? '核对版本' : change;
   function reset() {
+    setRepair(undefined);
     plan.reset();
     install.reset();
   }
@@ -81,6 +86,7 @@ export function InstallDialog({
     if (!design.data || !current) return <Spin />;
     return (
       <PlanDetails
+        controls={{ appNumber, onRepair: setRepair }}
         mode={canReview ? 'review' : directMode}
         plan={current.result}
         issues={issues}
@@ -121,6 +127,15 @@ export function InstallDialog({
       </Upload.Dragger>
     );
   }
+  if (open && repair && current)
+    return (
+      <ConflictEditor
+        application={current.result.application}
+        appNumber={appNumber}
+        repair={repair}
+        onClose={() => setRepair(undefined)}
+      />
+    );
   const failed = run?.status === 'FAILED';
   const prompt = current ? '方案预检' : '导入方案包';
   return (

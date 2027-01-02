@@ -9,6 +9,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.zip.ZipFile;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -58,6 +59,37 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
     private static final String CATEGORY = "demo.office.project_category";
     private static final String PROJECT = "demo.office.travel_project";
     private static final String RULE = "createExpense";
+
+    @Test
+    void approvalUpgradeKeepsInstalledDataAndRequiresTheMatchingConversion() throws IOException {
+        var folder = Path.of("docs", "office", "master-data");
+        var initial = Base64.getEncoder().encodeToString(Files.readAllBytes(folder.resolve("travel_project_suite-1.0.0.zip")));
+        var upgrade = folder.resolve("travel_project_suite-1.1.0.zip");
+        var content = Base64.getEncoder().encodeToString(Files.readAllBytes(upgrade));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var original = install(initial, "SUCCESS");
+            var plan = context.getBean(AppSolutionService.class).plan(new SolutionPlanForm(content));
+            assertThat(plan.lineage()).isEqualTo(original.lineage());
+            assertThat(plan.previous()).isEqualTo(original.release());
+            assertThat(plan.issues()).singleElement().satisfies(issue -> assertThat(issue).contains("未安装工作流领域"));
+            assertThat(plan.planId()).isEmpty();
+            assertThat(plan.items().stream().filter(item -> "UPDATE".equals(item.action()))).extracting(SolutionStepVO::key).containsExactlyInAnyOrder(SOURCE, RULE);
+            assertThat(plan.items().stream().filter(item -> "KEEP".equals(item.action()))).hasSize(3);
+        });
+        // 仅校验冻结绑定。运行时能否生成报销单还取决于目标组织申请人的实时权限。
+        try (var archive = new ZipFile(upgrade.toFile())) {
+            var entries = archive.stream().filter(item -> item.getName().startsWith("flows/")).toList();
+            assertThat(entries).hasSize(1);
+            var flow = json.readTree(archive.getInputStream(entries.getFirst()));
+            assertThat(flow.required("business").asString()).isEqualTo(SOURCE);
+            assertThat(flow.required("businessVersion").intValue()).isEqualTo(2);
+            var service = flow.at("/services/expense");
+            assertThat(service.required("service").asString()).isEqualTo(SOURCE + ":" + RULE);
+            assertThat(service.required("ruleVersion").intValue()).isEqualTo(2);
+            assertThat(service.at("/output/key").asString()).isEqualTo("expenseId");
+        }
+    }
 
     private static String example(String file) {
         try {

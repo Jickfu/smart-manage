@@ -17,6 +17,8 @@ import { appSolutionAccess } from '../permissions';
 import { appSolutionKeys } from '../queryKeys';
 import { useDesignCatalog } from '../useDesignCatalog';
 import { useSolutionAccess } from '../useSolutionAccess';
+import ConflictEditor from '../ConflictEditor';
+import type { Repair } from '../ConflictDetails';
 import { ReviewTabs } from './ReviewTabs';
 import type {
   Candidate,
@@ -172,6 +174,7 @@ function Workspace({
   can: (permission: string) => boolean;
   renderBlocked: (close: () => void, busy: boolean) => ReactNode;
 }) {
+  const [repair, setRepair] = useState<Repair>();
   const [review, setReview] = useState(initial);
   const [previous, setPrevious] = useState('id' in source ? source.retry : undefined);
   const [tab, setTab] = useState('references');
@@ -373,6 +376,15 @@ function Workspace({
     );
   }
   if (!catalog) return renderBlocked(close, busy);
+  if (repair)
+    return (
+      <ConflictEditor
+        application={plan.application}
+        appNumber={appNumber}
+        repair={repair}
+        onClose={() => setRepair(undefined)}
+      />
+    );
   if (run) {
     return (
       <ExecutionDialog
@@ -523,6 +535,7 @@ function Workspace({
           <Form form={form} component={false} initialValues={{ settings: initial.settings }}>
             <Form.Item noStyle name="settings">
               <ReviewTabs
+                controls={{ appNumber, onRepair: setRepair }}
                 review={review}
                 tab={tab}
                 setTab={setTab}

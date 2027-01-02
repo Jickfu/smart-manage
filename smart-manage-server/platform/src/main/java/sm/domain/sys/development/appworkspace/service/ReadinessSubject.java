@@ -33,10 +33,12 @@ record ReadinessSubject(long userId, long orgId, String name, boolean active, bo
     static List<String> actions(Scenario scenario) {
         return switch (scenario) {
             case READ -> List.of("listPage", "detail");
-            case CREATE, EDIT -> List.of("listPage", "detail", "save");
+            case CREATE, EDIT, COMMAND -> List.of("listPage", "detail", "save");
+            case BILL_PRINT -> List.of("listPage", "detail", "print");
+            case MANUAL -> List.of("listPage", "detail");
             case SUBMIT, PUSH -> List.of("listPage", "detail", "save", "submit");
             case DELETE -> List.of("listPage", "delete");
-            case CONFIG, REPORT, DRILL, HOME -> List.of();
+            case CONFIG, REPORT, DRILL, HOME, REPORT_PRINT, REPORT_EXPORT -> List.of();
         };
     }
 
@@ -45,11 +47,11 @@ record ReadinessSubject(long userId, long orgId, String name, boolean active, bo
             return List.of();
         }
         return switch (scenario) {
-            case READ -> List.of("read");
-            case CREATE, EDIT -> List.of("read", "save");
+            case READ, BILL_PRINT, MANUAL -> List.of("read");
+            case CREATE, EDIT, COMMAND -> List.of("read", "save");
             case SUBMIT, PUSH -> List.of("read", "save", "submit");
             case DELETE -> List.of("read", "delete");
-            case CONFIG, REPORT, DRILL, HOME -> List.of();
+            case CONFIG, REPORT, DRILL, HOME, REPORT_PRINT, REPORT_EXPORT -> List.of();
         };
     }
 }

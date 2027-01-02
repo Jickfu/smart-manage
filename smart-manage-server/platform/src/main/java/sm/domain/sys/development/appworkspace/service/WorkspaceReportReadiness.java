@@ -29,11 +29,12 @@ class WorkspaceReportReadiness {
     private final ReportReadinessService reports;
     private final BillReadinessService bills;
     private final UserDataScopeReader scopes;
+    private final WorkspaceConversionReadiness conversions;
 
     List<Choice> inspect(WorkspaceReadinessForm form, long appId, ReadinessSubject subject, List<Item> items, Consumer<ReadinessCheck> menu) {
         var scenario = form.scenario();
         boolean home = scenario == Scenario.HOME;
-        boolean query = scenario == Scenario.REPORT || scenario == Scenario.DRILL;
+        boolean query = scenario.reportQuery();
         boolean config = scenario == Scenario.CONFIG && form.objectKey() == null;
         if (home || query) {
             access.require(home ? "HOME" : "REPORT", true);
@@ -63,7 +64,7 @@ class WorkspaceReportReadiness {
             if (home && !keys.contains(release.key()) || query && !release.key().equals(form.objectKey())) {
                 continue;
             }
-            var check = new ReadinessCheck(choice(release), items);
+            var check = new ReadinessCheck(choice(release), items).at("报表来源", release.version());
             if (query) {
                 menu.accept(check);
             }
@@ -126,8 +127,19 @@ class WorkspaceReportReadiness {
                 return false;
             }
             var findings = new ArrayList<Item>();
-            var bill = new ReadinessCheck(new Choice(spec.objectKey(), source.sourceName(), null), findings);
+            var bill = new ReadinessCheck(new Choice(spec.objectKey(), source.sourceName(), null), findings).at("报表来源", spec.version());
+            var grant = new ReadinessCheck(check.object(), findings).at("报表授权", release.version());
+            if (scenario == Scenario.REPORT_PRINT || scenario == Scenario.REPORT_EXPORT) {
+                boolean printing = scenario == Scenario.REPORT_PRINT;
+                grant.permissions(printing ? "报表打印" : "报表导出", subject, List.of(printing ? "print" : "export"));
+            }
+            if (lines != null && lines.chain()) {
+                conversions.measurement(grant, spec.objectKey(), lines, subject);
+            }
             if (scenario == Scenario.DRILL) {
+                if (lines != null && !lines.drill()) {
+                    grant.block("明细钻取", "该明细报表未启用源单钻取", "REPORT");
+                }
                 // 钻取明细与统计共用查询授权，继续打开源单才需要源单菜单和详情权限。
                 menu.accept(bill);
                 if (subject != null && !subject.missing(spec.objectKey(), List.of("detail")).isEmpty()) {
@@ -135,7 +147,6 @@ class WorkspaceReportReadiness {
                 }
             }
             if (subject != null) {
-                var grant = new ReadinessCheck(check.object(), findings);
                 if (!release.allowed(subject.admin(), subject.grants().keySet())) {
                     grant.block("报表查询", "缺少报表查询权限 query", "ROLE");
                 } else {
@@ -151,7 +162,14 @@ class WorkspaceReportReadiness {
                 } else if (source.metricName() != null) {
                     bill.pass("合计字段", "“" + source.metricName() + "”及其依赖字段可读", "FIELD");
                 }
-                bill.checkScope(scopes, source.policy(), subject, "read", scenario);
+                if (source.code()) {
+                    if (lines != null && !lines.chain() && scenario != Scenario.DRILL) {
+                        bill.permissions("提供方读取", subject, List.of("detail"));
+                    }
+                    bill.review("代码提供方", "已核对批量投影，实际归属及读取范围由代码单据按业务身份核对", "RESOURCES");
+                } else {
+                    bill.checkScope(scopes, source.policy(), subject, "read", scenario);
+                }
             }
             check.items().addAll(findings);
             return findings.stream().noneMatch(item -> "BLOCK".equals(item.status()));

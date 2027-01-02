@@ -33,7 +33,7 @@ class ConversionResponseTests {
         long id = Long.MAX_VALUE;
         String expected = Long.toString(id);
         var date = LocalDate.of(2026, 1, 1);
-        var rule = new ConversionVO(id, "transfer", "单据转换", 2, 1, true, "test.office.source", "test.office.target", 1, 1, null, null, null);
+        var rule = new ConversionVO(id, "transfer", "单据转换", 2, 1, true, "test.office.source", "test.office.target", 1, 1, null, null, null, null);
         var page = new ConversionPageVO(1, List.of(rule), List.of());
         var sources = new BillPage(1, List.of(new BillPage.Item(id, 0, "SRC", date, "B")));
         var constants = new BillReferencePage(1, List.of(new BillReferencePage.Item(id, "AREA", "地区", Map.of())));

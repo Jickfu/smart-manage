@@ -38,6 +38,9 @@ class PrintTxService {
     public PrintDesignVO save(PrintForms.Draft request) {
         var template = request.definition();
         check(template != null, "请提供打印模板");
+        if (request.restoreVersion() != null) {
+            return store.restore(template, request.version(), request.restoreVersion());
+        }
         var state = store.lockForSave(template);
         current(state == null ? request.version() == 0 : state.version() == request.version());
         return store.save(template, state, false);

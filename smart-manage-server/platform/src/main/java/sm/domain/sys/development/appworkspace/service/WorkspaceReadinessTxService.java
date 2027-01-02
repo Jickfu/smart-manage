@@ -1,5 +1,6 @@
 package sm.domain.sys.development.appworkspace.service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +23,9 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.Scenario;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Choice;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Client;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Item;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Task;
 import sm.domain.sys.development.billdesign.service.BillReadinessService;
 import sm.domain.sys.development.billdesign.service.BillReadinessService.ObjectInfo;
 import sm.system.exception.BizException;
@@ -42,6 +45,8 @@ class WorkspaceReadinessTxService {
     private final UserDataScopeReader scopes;
     private final JdbcTemplate jdbc;
     private final WorkspaceReportReadiness reports;
+    private final WorkspaceConversionReadiness conversions;
+    private final WorkspaceOutputReadiness output;
 
     public WorkspaceReadinessVO inspect(WorkspaceReadinessForm form) {
         var menus = navigation.read(form.application(), false);
@@ -53,13 +58,22 @@ class WorkspaceReadinessTxService {
                 WHERE starts_with(design.object_key,?) AND design.published_version>0 ORDER BY design.object_key
                 """, (row, index) -> new Choice(row.getString(1), row.getString(2), row.getString(3)), form.application() + ".");
         var scenario = form.scenario();
-        boolean statistics = scenario == Scenario.REPORT || scenario == Scenario.DRILL || scenario == Scenario.HOME;
-        var selected = statistics ? List.<Choice>of() : choices.stream().filter(item -> form.objectKey() == null || form.objectKey().equals(item.key())).toList();
-        if (!statistics && (form.objectKey() != null && selected.isEmpty() || scenario != Scenario.CONFIG && form.objectKey() == null)) {
+        boolean singleBill = !scenario.reportQuery() && scenario != Scenario.HOME && scenario != Scenario.MANUAL;
+        var selected = singleBill ? choices.stream().filter(item -> form.objectKey() == null || form.objectKey().equals(item.key())).toList() : List.<Choice>of();
+        if (singleBill && (form.objectKey() != null && selected.isEmpty() || scenario != Scenario.CONFIG && form.objectKey() == null)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "请从当前应用中选择要检查的业务对象");
+        }
+        if (!scenario.printing() && scenario != Scenario.COMMAND && scenario != Scenario.MANUAL && form.taskKey() != null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "当前场景不接受任务编码");
         }
         var subject = subject(form);
         var items = new ArrayList<Item>();
+        var clients = new ArrayList<Client>();
+        var tasks = new ArrayList<>(conversions.choices(form.application()));
+        bills.commands(form.application()).forEach(item -> tasks.add(new Task("COMMAND", item.source(), item.key(), item.name(), item.version())));
+        var templates = output.templates(form.application());
+        templates.forEach(item -> tasks.add(new Task(item.report() ? "REPORT_PRINT" : "BILL_PRINT", item.source(), item.key(),
+                item.name() + (item.enabled() ? "" : "（已停用）"), item.version())));
         boolean forecast = !app.enabled() && !app.launched();
         items.add(new Item(app.enabled() ? "PASS" : forecast ? "REVIEW" : "BLOCK", "应用状态", app.appName(), form.application(),
                 app.enabled() ? "应用已上线" : forecast ? "开发中，按当前正式配置预测上线后的可用性" : "应用已下线，业务入口不可用", "APP"));
@@ -70,7 +84,7 @@ class WorkspaceReadinessTxService {
             items.add(new Item(subject.active() ? "PASS" : "BLOCK", "任职", app.appName(), form.application(),
                     subject.active() ? subject.name() : "账号或任职组织已停用或封存", "USER"));
         }
-        if (!statistics && selected.isEmpty()) {
+        if (singleBill && selected.isEmpty()) {
             items.add(new Item("REVIEW", "对象登记", app.appName(), form.application(), "当前应用没有已发布的设计对象，代码单据按所属模块单独核对", "RESOURCES"));
         }
         var tree = menus.live().stream().collect(Collectors.toMap(menu -> menu.menu().getNumber(), item -> item));
@@ -82,13 +96,27 @@ class WorkspaceReadinessTxService {
         for (var object : selected) {
             var report = new ReadinessCheck(object, items);
             checkMenu(tree, pages, report, subject);
-            inspectObject(report, form.scenario(), subject);
+            inspectObject(report, form, subject, clients);
+        }
+        if (scenario == Scenario.MANUAL) {
+            if (!conversions.visible()) {
+                items.add(new Item("REVIEW", "手工下推", "应用", form.application(), "需有权人员核对转换规则和业务对象", "NONE"));
+            } else {
+                var rule = tasks.stream().filter(item -> item.scenario().equals("MANUAL") && item.source().equals(form.objectKey()) && item.key().equals(form.taskKey())).findFirst();
+                if (rule.isEmpty()) {
+                    items.add(new Item("BLOCK", "手工下推", "应用", form.application(), "请重新选择当前应用中已发布的转换规则", "RESOURCES"));
+                } else {
+                    conversions.manual(rule.get(), subject, items, source -> checkMenu(tree, pages, source, subject),
+                            (target, info) -> checkBusiness(target, info, Scenario.CREATE, subject));
+                }
+            }
         }
         if (form.scenario() != Scenario.CONFIG && !selected.isEmpty() && subject == null) {
             new ReadinessCheck(selected.getFirst(), items).review("人员权限", "请选择人员和任职组织核对授权与范围", "USER");
         }
         var published = reports.inspect(form, app.id(), subject, items, report -> checkMenu(tree, pages, report, subject));
-        return new WorkspaceReadinessVO(forecast, subject == null ? null : subject.name(), choices, published, items);
+        output.inspect(form, templates, subject, items);
+        return new WorkspaceReadinessVO(forecast, subject == null ? null : subject.name(), choices, published, items, tasks, clients, LocalDateTime.now());
     }
 
     private ReadinessSubject subject(WorkspaceReadinessForm form) {
@@ -145,11 +173,17 @@ class WorkspaceReadinessTxService {
         }
     }
 
-    private void inspectObject(ReadinessCheck report, Scenario scenario, ReadinessSubject subject) {
+    private void inspectObject(ReadinessCheck report, WorkspaceReadinessForm form, ReadinessSubject subject, List<Client> clients) {
+        var scenario = form.scenario();
         try {
             var info = bills.inspect(report.object().key());
+            report = report.at("发布定义", info.version());
             report.pass("发布登记", "版本 " + info.version() + "，功能、权限定义与业务引用已登记", "DESIGN");
+            info.clients().forEach(item -> clients.add(new Client(info.key(), info.version(), item.id(), item.key(), item.event())));
             checkBusiness(report, info, scenario, subject);
+            if (scenario == Scenario.COMMAND) {
+                command(report, form.taskKey(), subject);
+            }
             if (scenario == Scenario.PUSH && !info.workflow()) {
                 report.block("审批下推", "未配置提交时发起审批", "DESIGN");
             } else if (info.workflow() && Set.of(Scenario.PUSH, Scenario.SUBMIT, Scenario.CONFIG).contains(scenario)) {
@@ -160,8 +194,42 @@ class WorkspaceReadinessTxService {
         }
     }
 
+    private void command(ReadinessCheck report, String id, ReadinessSubject subject) {
+        if (id == null) {
+            report.block("自定义操作", "请选择已发布的命令", "DESIGN");
+            return;
+        }
+        var check = report.at("命令 / " + id, report.version()).bind("command:" + id);
+        try {
+            boolean assigned = subject != null && subject.active() && !subject.admin();
+            var command = bills.command(report.object().key(), id, assigned ? subject.orgId() : null, assigned ? subject.userId() : null);
+            check.permissions("命令授权", subject, List.of(command.permission()));
+            if (!command.allowed()) {
+                check.block("参数权限", "操作条件、服务输入或回填字段不可读写，请核对各步骤绑定", "FIELD");
+            }
+            for (var step : command.steps()) {
+                var position = step.entity() == null ? check : check.at(check.path() + " / " + step.id() + " / " + step.entity(), report.version());
+                position.pass("操作服务", step.handler() + " 已登记，" + (step.preparation() ? "支持预览" : "不能参加预览"), "DESIGN");
+            }
+            check.review("实际操作", "需在可编辑单据核对启用条件、锁定字段、实际参数、插件及提交后任务", "PLUGINS");
+        } catch (BizException failure) {
+            check.block("自定义操作", failure.getMsg(), "DESIGN");
+        }
+    }
+
     private void checkBusiness(ReadinessCheck report, ObjectInfo info, Scenario scenario, ReadinessSubject subject) {
         var actions = ReadinessSubject.actions(scenario);
+        if (scenario == Scenario.BILL_PRINT) {
+            if (info.master()) {
+                report.block("单据打印", "基础资料不能使用单据打印", "DESIGN");
+                return;
+            }
+            report.permissions("单据打印", subject, actions);
+            if (subject != null && subject.active()) {
+                report.checkScope(scopes, info.policy(), subject, "read", scenario);
+            }
+            return;
+        }
         var disabled = actions.stream().filter(action -> !"listPage".equals(action) && !"detail".equals(action) && !info.operations().contains(action)).toList();
         if (!disabled.isEmpty()) {
             report.block("业务操作", "未启用操作 " + String.join("、", disabled), "DESIGN");
@@ -288,7 +356,7 @@ class WorkspaceReadinessTxService {
             var items = new ArrayList<Item>();
             try {
                 var target = bills.inspect(key);
-                var check = new ReadinessCheck(new Choice(key, target.name(), null), items);
+                var check = new ReadinessCheck(new Choice(key, target.name(), null), items).at("目标单据", target.version());
                 if (scenario == Scenario.PUSH) {
                     checkBusiness(check, target, Scenario.CREATE, subject);
                 }

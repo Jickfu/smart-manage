@@ -110,6 +110,7 @@ export interface RuleSummary extends Route {
   targetVersion: number;
 }
 export interface RuleDetail extends RuleSummary {
+  released?: RuleFilePreview | null;
   rule: Rule;
   sourceSnapshot: BillObjectDetail;
   targetSnapshot: BillObjectDetail;

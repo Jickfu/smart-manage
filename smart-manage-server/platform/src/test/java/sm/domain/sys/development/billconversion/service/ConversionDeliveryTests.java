@@ -15,7 +15,9 @@ import sm.domain.sys.development.billconversion.contract.ConversionDelivery.Item
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery.Resource;
 import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
+import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
@@ -177,6 +179,36 @@ class ConversionDeliveryTests {
         assertThrows(IllegalStateException.class, () -> delivery.lock(Set.of(ITEM.number())));
         assertThrows(IllegalStateException.class, () -> delivery.install(new Resource(ITEM, RULE), null));
         verifyNoInteractions(gateway, mapper);
+    }
+
+    @Test
+    void restoresOriginalPublicationWhenLegacySnapshotOmitsOptionalDefaults() {
+        var objects = candidates(false);
+        var source = objects.get(ITEM.sourceKey());
+        var target = objects.get(ITEM.targetKey());
+        var rule = json.readValue(RULE.replace("\"version\":8", "\"version\":1").replace("\"version\":3", "\"version\":5"), ConversionRuleForm.class);
+        var original = new ConversionSnapshot(rule, source, target);
+        var legacy = json.writeValueAsString(original).replace("\"allowRepeat\":false,", "");
+        assertThat(legacy).isNotEqualTo(json.writeValueAsString(original));
+        var entity = new BillConversionEntity();
+        entity.setId(100L);
+        entity.setVersion(5);
+        entity.setPublishedVersion(2);
+        entity.setNumber(ITEM.number());
+        entity.setName("现场改名");
+        entity.setSourceKey(ITEM.sourceKey());
+        entity.setTargetKey(ITEM.targetKey());
+        when(gateway.lockDefinition(ITEM.sourceKey(), 1)).thenReturn(source);
+        when(gateway.lockTargetDefinition(ITEM.sourceKey(), ITEM.targetKey(), 5)).thenReturn(target);
+        when(mapper.lock(100L)).thenReturn(entity);
+        when(mapper.updateById(entity)).thenReturn(1);
+        when(mapper.publication(ITEM.number())).thenReturn(new BillConversionMapper.Publication(ITEM.number(), ITEM.name(), ITEM.sourceKey(), ITEM.targetKey(), 2, true, legacy));
+        var saved = writer.save(new ConversionSaveForm(100L, 5, ITEM.number(), ITEM.name(), rule));
+        assertThat(saved.getChanged()).isFalse();
+        assertThat(saved.getDraft()).isEqualTo(legacy);
+        assertThat(saved.getPublishedVersion()).isEqualTo(2);
+        var renamed = writer.save(new ConversionSaveForm(100L, 5, ITEM.number(), "其他名称", rule));
+        assertThat(renamed.getChanged()).isTrue();
     }
 
     private static Map<String, BillDescriptor> candidates(boolean reference) {

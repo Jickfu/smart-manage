@@ -127,6 +127,8 @@ export function useWorkspaceAccess(appNumber: string) {
     plans,
     savePlan,
     designDetail: canNavigate('BILL', 'detail'),
+    inspectManual: readable.RULE && codeDetail,
+    canOpen: (kind: WorkspaceKind) => canNavigate(kind, 'detail'),
     fieldAccess: readable.BILL && design.can(billDesignAccess.permissions.fieldAccess),
     saveFieldAccess: design.can(billDesignAccess.permissions.saveFieldAccess),
     create: (kind: WorkspaceKind) => canNavigate(kind, 'save'),

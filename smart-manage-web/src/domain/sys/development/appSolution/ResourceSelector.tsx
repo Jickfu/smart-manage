@@ -108,7 +108,7 @@ export function ResourceSelector({
       version={version}
       catalogRevision={catalogRevision}
       rows={rows}
-      options={options}
+      options={options.filter((item) => !item.managedElsewhere)}
       extraKeywords={(item) => [
         item.source,
         item.target,

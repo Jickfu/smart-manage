@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Alert, Flex, Table, Tabs, Tag } from 'antd';
+import { Alert, Flex, Tabs, Tag } from 'antd';
 import { ResourceChanges } from '../delivery/ResourceChanges';
+import { DeliveryReview, ExternalReferences } from './DeliveryReview';
 import { DirectoryMenus, DirectorySelection } from './DirectoryDetails';
 import { externalReferences, publicationMembers, type MemberScope } from './memberScope';
 import type { Detail } from './types';
 
 export function PublicationReview({
+  appNumber,
   detail,
   scope,
   include,
@@ -13,6 +15,7 @@ export function PublicationReview({
   busy,
   onInclude,
 }: {
+  appNumber?: string;
   detail: Detail;
   scope: MemberScope;
   include: boolean;
@@ -24,8 +27,21 @@ export function PublicationReview({
   const directory = include && !detail.directory?.issue ? detail.directory : undefined;
   const members = publicationMembers(scope, detail, directory);
   const outside = externalReferences(scope, directory);
+  const added = members.filter((item) => !item.previous).length;
+  const kept = members.filter((item) => item.previous === item.version).length;
+  const updated = members.length - added - kept;
   return (
     <Flex vertical gap="small">
+      <div>
+        本次交付 {members.length} 项，新增 {added} 项，换版 {updated} 项，沿用 {kept} 项。
+      </div>
+      {!!scope.newer.length && (
+        <Alert
+          showIcon
+          type="warning"
+          title={'未采用新流程版本 ' + scope.newer.join('、') + '，本次仍使用已选版本。'}
+        />
+      )}
       {!!detail.flows?.length && (
         <Alert
           showIcon
@@ -59,6 +75,7 @@ export function PublicationReview({
               <ResourceChanges
                 items={members}
                 executed={false}
+                kept={(item) => item.previous === item.version && !item.review}
                 columns={[
                   {
                     title: '上次交付',
@@ -104,30 +121,21 @@ export function PublicationReview({
                 {
                   key: 'external',
                   label: '包外依赖（' + outside.length + '）',
-                  children: (
-                    <Table
-                      size="small"
-                      rowKey="key"
-                      pagination={false}
-                      scroll={{ x: 900 }}
-                      dataSource={outside}
-                      columns={[
-                        {
-                          title: '名称',
-                          dataIndex: 'name',
-                          width: 148,
-                          ellipsis: true,
-                          render: (name) => name ?? '—',
-                        },
-                        { title: '编码', dataIndex: 'key', width: 210, ellipsis: true },
-                        { title: '引用位置', dataIndex: 'usedBy' },
-                        { title: '准备事项', dataIndex: 'preparation', width: 260 },
-                      ]}
-                    />
-                  ),
+                  children: <ExternalReferences items={outside} />,
                 },
               ]
             : []),
+          {
+            key: 'review',
+            label: '未交付项与现场准备',
+            children: (
+              <DeliveryReview
+                scope={scope}
+                directory={!!directory}
+                workspace={appNumber ? { appNumber, application: detail.application } : undefined}
+              />
+            ),
+          },
         ]}
       />
     </Flex>

@@ -26,8 +26,14 @@ import { CodeFields, CodePreview, LogoField } from './PrintGraphics';
 import { logoHint, logoUrl, readLogo, verifyGraphics } from './graphics';
 import './print.css';
 import OutputDesignFiles from '../delivery/OutputDesignFiles';
+import DraftRecovery from '../delivery/DraftRecovery';
 
-type Props = { application: string; access: WorkspaceAccess['reports']; onClose: () => void };
+type Props = {
+  application: string;
+  access: WorkspaceAccess['reports'];
+  onClose: () => void;
+  target?: { key: string; publishedVersion?: number; managed?: boolean };
+};
 
 function blank(application: string): PrintDesign {
   return {
@@ -62,11 +68,17 @@ function blank(application: string): PrintDesign {
   };
 }
 
-export default function PrintTemplates({ application, access, onClose }: Props) {
+export default function PrintTemplates({ application, access, onClose, target }: Props) {
   const [design, setDesign] = useState<PrintDesign>();
   const templates = useQuery({
-    queryKey: ['printTemplates', application],
-    queryFn: ({ signal }) => printApi.list(application, signal),
+    queryKey: target
+      ? ['printTemplates', application, target.key]
+      : ['printTemplates', application],
+    queryFn: async ({ signal }) =>
+      target
+        ? [await printApi.compare(application, target.key, signal)]
+        : printApi.list(application, signal),
+    enabled: access.print && access.catalog,
     gcTime: 0,
     retry: false,
     meta: { errorPresentation: 'local-initial' },
@@ -74,21 +86,44 @@ export default function PrintTemplates({ application, access, onClose }: Props) 
   const sources = useQuery({
     queryKey: ['printSources', application],
     queryFn: ({ signal }) => appWorkspaceApi.reportCatalog(application, signal),
+    enabled: access.print && access.catalog,
     gcTime: 0,
     retry: false,
     meta: { errorPresentation: 'local-initial' },
   });
-  if (design && sources.data)
+  if (!access.catalog || !access.print) return null;
+  const selected = target ? templates.data?.[0] : design;
+  const moved =
+    target?.publishedVersion !== undefined &&
+    !!selected &&
+    selected.publishedVersion !== target.publishedVersion;
+  if (selected && sources.data && !moved && (!target || !templates.error))
     return (
       <Editor
-        initial={design}
+        key={selected.definition.key}
+        initial={selected}
+        managed={!!target?.managed}
         catalog={sources.data}
         access={access}
-        close={() => setDesign(undefined)}
+        close={target ? onClose : () => setDesign(undefined)}
         refresh={() => void templates.refetch()}
       />
     );
   const error = templates.error ?? sources.error;
+  let notice;
+  if (moved) {
+    notice = <Alert showIcon type="warning" title="打印模板已换版，请返回原任务重新核对" />;
+  } else if (error) {
+    notice = (
+      <RequestErrorState
+        error={error}
+        onRetry={() => {
+          void templates.refetch();
+          void sources.refetch();
+        }}
+      />
+    );
+  }
   return (
     <AppModal
       open
@@ -97,6 +132,7 @@ export default function PrintTemplates({ application, access, onClose }: Props) 
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
       headerExtra={
+        !target &&
         access.savePrint && (
           <Button
             type="primary"
@@ -108,15 +144,7 @@ export default function PrintTemplates({ application, access, onClose }: Props) 
         )
       }
     >
-      {error ? (
-        <RequestErrorState
-          error={error}
-          onRetry={() => {
-            void templates.refetch();
-            void sources.refetch();
-          }}
-        />
-      ) : (
+      {notice ?? (
         <Table<PrintDesign>
           loading={templates.isFetching || sources.isFetching}
           size="small"
@@ -163,12 +191,14 @@ export default function PrintTemplates({ application, access, onClose }: Props) 
 
 function Editor({
   initial,
+  managed,
   catalog,
   access,
   close,
   refresh,
 }: {
   initial: PrintDesign;
+  managed: boolean;
   catalog: ReportCatalog;
   access: Props['access'];
   close: () => void;
@@ -178,6 +208,8 @@ function Editor({
   const confirm = useOperationConfirm();
   const [saved, setSaved] = useState(initial);
   const [model, setModel] = useState(initial.definition);
+  const [restored, setRestored] = useState<PrintTemplate>();
+  const restoring = !!restored && restored === model;
   const [past, setPast] = useState<PrintTemplate[]>([]);
   const [future, setFuture] = useState<PrintTemplate[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -277,7 +309,8 @@ function Editor({
   async function run(action: 'save' | 'publish' | 'preview') {
     if (!model.name.trim() || !model.sourceKey || !model.key.split('.')[2])
       return feedback.warning('请填写模板编码、名称及绑定对象');
-    if (stale) return feedback.warning('来源版本变化，请核对绑定');
+    if (stale && !(restoring && action === 'save'))
+      return feedback.warning('来源版本变化，请核对绑定');
     setSubmitting(true);
     try {
       if (action === 'preview') {
@@ -286,9 +319,14 @@ function Editor({
       }
       const next =
         action === 'save'
-          ? await printApi.save({ version: saved.version, definition: model })
+          ? await printApi.save({
+              version: saved.version,
+              definition: model,
+              ...(restoring ? { restoreVersion: saved.publishedVersion } : {}),
+            })
           : await printApi.publish(saved);
       setSaved(next);
+      setRestored(undefined);
       setModel(next.definition);
       setPast([]);
       setFuture([]);
@@ -373,7 +411,7 @@ function Editor({
           </Button>
         }
         headerExtra={
-          <Flex gap="small" align="center">
+          <Flex gap="small" wrap align="center">
             <Typography.Text type="secondary">
               {saved.publishedVersion ? 'V' + saved.publishedVersion : '未发布'}{' '}
               {dirty ? ' · 未保存' : saved.changed ? ' · 草稿' : ''}
@@ -383,6 +421,17 @@ function Editor({
               pending={pendingImport}
               onSelect={setPendingImport}
               kind="print"
+              verifyExport={async (signal) => {
+                if (!saved.version) {
+                  await printApi.list(application, signal);
+                  return true;
+                }
+                const current = await printApi.compare(application, saved.definition.key, signal);
+                return (
+                  current.version === saved.version &&
+                  current.publishedVersion === saved.publishedVersion
+                );
+              }}
               application={application}
               model={model}
               disabled={busy}
@@ -425,7 +474,7 @@ function Editor({
                 保存
               </Button>
             )}
-            {access.publishPrint && (
+            {access.publishPrint && !managed && (
               <Button
                 type="primary"
                 disabled={dirty || !saved.changed || busy}
@@ -437,6 +486,29 @@ function Editor({
           </Flex>
         }
       >
+        {saved.changed && saved.publishedVersion > 0 && (
+          <DraftRecovery<PrintTemplate>
+            saved={saved}
+            disabled={busy}
+            dirty={dirty}
+            read={(signal) => printApi.compare(application, saved.definition.key, signal)}
+            backup={{
+              name: saved.definition.key + '.print.json',
+              content: (definition) => ({ version: 0, definition }),
+            }}
+            restore={
+              access.savePrint
+                ? (definition) => {
+                    setPast((items) => [...items.slice(-49), model]);
+                    setFuture([]);
+                    setRestored(definition);
+                    setModel(definition);
+                    setActiveColumn(undefined);
+                  }
+                : undefined
+            }
+          />
+        )}
         {stale && (
           <Alert
             type="warning"

@@ -4,6 +4,8 @@ import { readableDefinition } from '../billDesign/transfer';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import { masterScopes, structures } from '../billRuntime/masterLabels';
 import type { BillDefinition, BillField } from '../billRuntime/types';
+import { Preparation } from '../delivery/Preparation';
+import { ConflictDetails, type ConflictControls } from './ConflictDetails';
 import { ResourceChanges } from '../delivery/ResourceChanges';
 import { stepNames } from '../delivery/evolution';
 import { DirectoryChanges } from './DirectoryDetails';
@@ -36,6 +38,7 @@ function localVersion(item: Step) {
 function MemberChanges({ items, executed = false }: { items: Step[]; executed?: boolean }) {
   return (
     <ResourceChanges<Step>
+      kept={(item) => item.action === 'KEEP'}
       items={items}
       executed={executed}
       columns={[
@@ -48,15 +51,16 @@ function MemberChanges({ items, executed = false }: { items: Step[]; executed?: 
           ),
         },
         {
-          title: '来源与本地版本',
+          title: '来源版本',
+          dataIndex: 'sourceVersion',
+          width: 98,
+          render: (version) => '来源 V' + version,
+        },
+        {
+          title: '本地版本',
           dataIndex: 'version',
-          width: 156,
-          render: (_value, item) => (
-            <>
-              <div>来源 V{item.sourceVersion}</div>
-              <div>本地 {localVersion(item)}</div>
-            </>
-          ),
+          width: 144,
+          render: (_value, item) => '本地 ' + localVersion(item),
         },
       ]}
     />
@@ -71,7 +75,8 @@ function countLabels(labels: string[]) {
 
 function directorySummary({ directory, issues }: Plan) {
   if (!directory) return issues.length ? '未生成目录计划' : '不随包交付';
-  if (!directory.create) return '核对 ' + directory.changes.length + ' 项';
+  if (!directory.create)
+    return countLabels(directory.changes.map((change) => change.decision)) || '目录无变化';
   return directory.activate ? '新建并上线' : '新建，暂不上线';
 }
 
@@ -88,8 +93,14 @@ function impactSummary(plan: Plan) {
     approval.push(flows.length + ' 个流程', action);
   }
   if (plan.impacts.length) approval.push(plan.impacts.length + ' 项影响说明');
+  const method = flows.length || plan.readOnly ? '映射与核准后安装' : '直接安装';
   return [
-    { key: 'changes', label: '资源计划', span: 2, children: resources || '未生成计划' },
+    { key: 'changes', label: '资源计划', children: resources || '未生成计划' },
+    {
+      key: 'method',
+      label: '安装方式',
+      children: plan.previous === plan.release ? '同版核对' : method,
+    },
     {
       key: 'directory',
       label: '应用目录',
@@ -160,6 +171,9 @@ export function ResultDetails({
   appNumber?: string;
 }) {
   const run = 'status' in data ? data : undefined;
+  let outcome = '';
+  if (run?.status === 'UNCHANGED') outcome = '无需变更。';
+  if (run?.status === 'SUCCESS') outcome = '变更已提交。';
   return (
     <Flex vertical gap="small">
       <Alert
@@ -168,8 +182,10 @@ export function ResultDetails({
         title={run ? run.message || statuses[run.status].label : '当前安装版本'}
         description={
           run?.status === 'FAILED'
-            ? '请先核对失败原因，处理后重新预检。'
-            : '请在目标环境核对应用状态、岗位授权和基础资料。'
+            ? (data.items.length ? '以下为原计划，未提交。' : '') +
+              '处理失败原因后重新预检，以新请求执行。含流程的方案请重新核对审批设置。'
+            : outcome +
+              '请在目标环境核对应用状态、岗位授权和基础资料。需要修正时请由来源发布更高版本，业务数据恢复另按一致性备份方案处理。'
         }
         action={
           appNumber && (
@@ -180,7 +196,9 @@ export function ResultDetails({
         }
       />
       <PackageDescription data={data} />
-      {data.items.length > 0 && <MemberChanges items={data.items} executed />}
+      {data.items.length > 0 && (
+        <MemberChanges items={data.items} executed={run?.status !== 'FAILED'} />
+      )}
     </Flex>
   );
 }
@@ -291,7 +309,8 @@ type PlanReview = {
   issues: string[];
 };
 
-function PlanNotice({ plan, mode, issues }: PlanReview) {
+function PlanNotice({ plan, mode, issues, listed }: PlanReview & { listed?: boolean }) {
+  const reasons = listed ? new Set(plan.conflicts?.map((item) => item.reason)) : undefined;
   if (issues.length) {
     const hint =
       mode === 'candidate'
@@ -304,9 +323,11 @@ function PlanNotice({ plan, mode, issues }: PlanReview) {
         title={'预检发现 ' + issues.length + ' 项问题，暂时无法安装'}
         description={
           <>
-            {issues.map((value, index) => (
-              <div key={index}>{value}</div>
-            ))}
+            {issues
+              .filter((issue) => !reasons?.has(issue))
+              .map((value, index) => (
+                <div key={index}>{value}</div>
+              ))}
             <Typography.Text type="secondary">
               {hint}
               {mode === 'review' && '流程依赖可在“环境映射与审核”中核对。'}
@@ -350,7 +371,8 @@ export function PlanDetails({
   mode,
   issues,
   catalog,
-}: PlanReview & { catalog: DesignCatalog }) {
+  controls,
+}: PlanReview & { catalog: DesignCatalog; controls?: ConflictControls }) {
   const definitions = plan.definitions.filter(readableDefinition);
   const dependencies = definitions.map((definition) => {
     const targets = new Set<string>();
@@ -388,7 +410,14 @@ export function PlanDetails({
   const flows = plan.items.filter((item) => item.kind === 'FLOW');
   return (
     <Flex vertical gap="small">
-      <PlanNotice plan={plan} mode={mode} issues={issues} />
+      <PlanNotice listed={!!controls} plan={plan} mode={mode} issues={issues} />
+      {controls && !!plan.conflicts?.length && (
+        <ConflictDetails
+          controls={controls}
+          application={plan.application}
+          items={plan.conflicts}
+        />
+      )}
       <PackageDescription data={plan} />
       <Tabs
         items={[
@@ -396,6 +425,16 @@ export function PlanDetails({
             key: 'resources',
             label: '资源与数据库变更（' + plan.items.length + '）',
             children: <MemberChanges items={plan.items} />,
+          },
+          {
+            key: 'preparation',
+            label: '现场准备',
+            children: (
+              <Preparation
+                items={[...plan.items, ...(plan.conflicts ?? [])]}
+                directory={!!plan.directory}
+              />
+            ),
           },
           ...(plan.directory
             ? [

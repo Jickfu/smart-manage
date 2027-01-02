@@ -1,6 +1,7 @@
 import { Alert, Card, Empty, Flex, Table, Tabs, Typography } from 'antd';
 import { DomainView } from '@/domain/common/registry/DomainView';
 import type { DesignCatalog } from '../../billDesign/types';
+import type { ConflictControls } from '../ConflictDetails';
 import { PlanDetails } from '../PlanDetails';
 import { ReferenceTable } from './ReferenceTable';
 import { mappingState } from './mappings';
@@ -48,6 +49,7 @@ export function ReviewTabs({
   value,
   onChange,
   onEdit,
+  controls,
   review,
   disabled,
   stale,
@@ -59,6 +61,7 @@ export function ReviewTabs({
   value?: Settings;
   onChange?: (settings: Settings) => void;
   onEdit: (flowChanged: boolean) => void;
+  controls?: ConflictControls;
   review: Review;
   disabled: boolean;
   stale: 'flow' | 'result' | false;
@@ -215,7 +218,13 @@ export function ReviewTabs({
             key: 'resources',
             label: '方案内容',
             children: (
-              <PlanDetails mode="candidate" plan={review.plan} issues={issues} catalog={catalog} />
+              <PlanDetails
+                controls={controls}
+                mode="candidate"
+                plan={review.plan}
+                issues={issues}
+                catalog={catalog}
+              />
             ),
           },
         ]}

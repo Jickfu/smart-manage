@@ -21,5 +21,14 @@ public record SolutionPlanVO(
         @Schema(description = "设计对象定义正文，供当前前端校验插件处理器") List<JsonNode> definitions,
         @Schema(description = "不能直接安装，含流程时须另行核准候选") boolean readOnly,
         @Schema(description = "受候选单据和转换变动影响的目标环境启用方案") List<String> impacts,
-        @Schema(description = "应用目录变更计划") SolutionDirectoryPlanVO directory) {
+        @Schema(description = "应用目录变更计划") SolutionDirectoryPlanVO directory,
+        @Schema(description = "可定位的升级冲突。无权限查看的资源正文不随诊断返回") List<Conflict> conflicts) {
+    @Schema(description = "资源升级冲突，键和版本来自检查现场，不从错误文字反推")
+    public record Conflict(@Schema(description = "冲突类型") String code,
+            @Schema(description = "资源类型") String kind,
+            @Schema(description = "资源稳定键") String key,
+            @Schema(description = "本次来源版本，无对应成员时为空") Integer sourceVersion,
+            @Schema(description = "目标本地发布版本，无法确认时为空") Integer localVersion,
+            @Schema(description = "可展示的具体阻断原因") String reason) {
+    }
 }

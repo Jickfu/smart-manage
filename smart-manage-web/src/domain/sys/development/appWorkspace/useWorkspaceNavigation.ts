@@ -182,6 +182,7 @@ export function useWorkspaceNavigation(appNumber: string) {
     flowAccess,
     ruleAccess,
     solutionAccess,
+    compose: (context: Record<string, string>) => solution?.({ ...context, intent: 'compose' }),
     install: (fromApplication?: string) =>
       solution?.({ intent: 'install', ...(fromApplication ? { fromApplication } : {}) }),
     solutions: (application: string) => solution?.({ application }),

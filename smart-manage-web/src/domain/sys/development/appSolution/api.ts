@@ -31,7 +31,7 @@ export const appSolutionApi = {
   catalog: (signal: AbortSignal) => post<Catalog>('catalog', {}, signal),
   save: (params: Save) => post<Detail>('save', params),
   publish: (params: Publish) => post<Detail>('publish', params),
-  download: (params: { id: string; release: string }) =>
+  download: (params: { id: string; release: string; handover?: boolean }) =>
     request
       .post<Blob>(basePath + 'download', params, { responseType: 'blob' })
       .then((response) => response.data),

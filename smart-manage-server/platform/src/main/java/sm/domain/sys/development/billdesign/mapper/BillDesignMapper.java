@@ -87,17 +87,18 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Select("SELECT a.object_key " + DESIGN_TABLES + " WHERE starts_with(f.feature_key,#{featurePrefix})")
     List<String> boundWorkflowKeys(@Param("featurePrefix") String featurePrefix);
 
-    record DeliveryOption(String objectKey, String name, int version, boolean changed, String objectKind, String referenceKeys) {
+    record DeliveryOption(String objectKey, String name, int version, boolean changed, String objectKind, String referenceKeys, boolean workflowEnabled) {
     }
 
-    // 目录只投影正式定义的类型和直接引用。初版定义没有外层信封，业务对象键不含逗号。
+    // 目录只投影正式定义的类型、直接引用和审批要求。初版定义没有外层信封，业务对象键不含逗号。
     @Select("""
             SELECT a.object_key,b.name,b.published_version AS version,a.draft IS DISTINCT FROM b.definition AS changed,
                    CASE WHEN jsonb_typeof(b.definition::jsonb #> '{definition,masterData}')='object'
                         THEN 'MASTER_DATA' ELSE 'BILL' END AS object_kind,
                    (SELECT string_agg(DISTINCT ref #>> '{}', ',' ORDER BY ref #>> '{}')
                     FROM jsonb_path_query(coalesce(b.definition::jsonb->'definition', b.definition::jsonb),
-                         '$.entities[*].fields[*].objectRef.objectKey') ref) AS reference_keys
+                         '$.entities[*].fields[*].objectRef.objectKey') ref) AS reference_keys,
+                   coalesce(b.definition::jsonb #>> '{definition,workflowEnabled}', 'false')::boolean AS workflow_enabled
             """ + DESIGN_TABLES
             + " WHERE f.source='PLUGIN' ORDER BY a.object_key")
     List<DeliveryOption> deliveryOptions();

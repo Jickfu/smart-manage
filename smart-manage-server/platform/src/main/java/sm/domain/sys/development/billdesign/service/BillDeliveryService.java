@@ -16,6 +16,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.common.DraftConflict;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.workflow.WorkflowBusiness.BusinessService;
 
@@ -58,7 +59,7 @@ public class BillDeliveryService implements BillDelivery {
     @Override
     public List<Summary> list() {
         return mapper.deliveryOptions().stream().map(option -> new Summary(option.objectKey(), option.name(), option.version(),
-                option.changed(), option.objectKind(), option.referenceKeys() == null ? List.of() : List.of(option.referenceKeys().split(",")))).toList();
+                option.changed(), option.objectKind(), option.referenceKeys() == null ? List.of() : List.of(option.referenceKeys().split(",")), option.workflowEnabled())).toList();
     }
 
     @Override
@@ -151,7 +152,7 @@ public class BillDeliveryService implements BillDelivery {
         var model = BillDeliveryDefinition.read(definition);
         check(model.objectKey().equals(key), "方案成员与业务对象键不一致：" + key);
         var entity = installing ? writer.lock(key) : mapper.find(key);
-        check(entity == null || entity.getPublishedVersion() > 0, "已存在同名未发布草稿：" + key);
+        DraftConflict.require(entity == null || entity.getPublishedVersion() > 0, 0, "已存在同名未发布草稿：" + key);
 
         var targets = new HashMap<String, BillDescriptor>();
         for (String reference : BillDeliveryDefinition.references(model)) {
@@ -163,8 +164,8 @@ public class BillDeliveryService implements BillDelivery {
         // 真实安装按当前发布版本重新取得外部引用锁，不能把刚才读取的目标当作已锁定的候选。
         var publication = writer.prepare(entity, bound, installing ? Map.of() : targets, installing, creatingApplication);
         if (entity != null) {
-            check(store.draft(entity.getId()).isEmpty(), "对象有本地未发布的回填方案：" + key);
-            check(publication.installed().equals(codec.read(entity.getDraft())), "对象有本地未发布修改，请先处理草稿：" + key);
+            DraftConflict.require(store.draft(entity.getId()).isEmpty(), entity.getPublishedVersion(), "对象有本地未发布的回填方案：" + key);
+            DraftConflict.require(publication.installed().equals(codec.read(entity.getDraft())), entity.getPublishedVersion(), "对象有本地未发布修改，请先处理草稿：" + key);
             catalog.checkFeature(publication.installed(), publication.appId(), entity.getFeatureId());
         }
         return publication;

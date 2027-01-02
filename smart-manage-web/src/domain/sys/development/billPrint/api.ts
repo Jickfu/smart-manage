@@ -34,8 +34,12 @@ export interface PrintTemplate {
   qrField?: string;
   logoPng?: string;
 }
-export type PrintDraft = { version: number; definition: PrintTemplate };
-export type PrintDesign = PrintDraft & { publishedVersion: number; changed: boolean };
+export type PrintDraft = { version: number; definition: PrintTemplate; restoreVersion?: number };
+export type PrintDesign = PrintDraft & {
+  publishedVersion: number;
+  changed: boolean;
+  released?: PrintTemplate | null;
+};
 export type Choice = { key: string; name: string; version: number; preferred: boolean };
 export type ReportOutput = { query: ReportQuery; version: number };
 export type PrintTarget = {
@@ -53,6 +57,15 @@ async function post<Response>(path: string, params: object, signal?: AbortSignal
 export const printApi = {
   list: (application: string, signal: AbortSignal) =>
     post<PrintDesign[]>('app-workspace/printTemplates', { application }, signal),
+  compare: async (application: string, key: string, signal: AbortSignal) => {
+    const [current] = await post<PrintDesign[]>(
+      'app-workspace/printTemplates',
+      { application, key },
+      signal,
+    );
+    if (!current || current.definition.key !== key) throw new Error('模板不存在，请刷新后重新核对');
+    return current;
+  },
   save: (draft: PrintDraft) => post<PrintDesign>('app-workspace/savePrintTemplate', draft),
   publish: (draft: PrintDesign) =>
     post<PrintDesign>('app-workspace/publishPrintTemplate', {

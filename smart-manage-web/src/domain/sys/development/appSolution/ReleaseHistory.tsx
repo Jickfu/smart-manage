@@ -18,9 +18,14 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
       id,
       number,
       release,
-    }: Pick<Detail, 'id' | 'number'> & Pick<Release, 'release'>) => {
-      const archive = await appSolutionApi.download({ id, release });
-      downloadBlob(archive, number + '-' + release + '.zip');
+      handover,
+    }: Pick<Detail, 'id' | 'number'> & Pick<Release, 'release'> & { handover?: boolean }) => {
+      const file = await appSolutionApi.download({
+        id,
+        release,
+        ...(handover ? { handover } : {}),
+      });
+      downloadBlob(file, number + '-' + release + (handover ? '-handover.txt' : '.zip'));
     },
   });
   return (
@@ -40,7 +45,11 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
                 size="small"
                 icon={<DownloadOutlined />}
                 title={'下载 ' + release + ' 方案包'}
-                loading={download.isPending && download.variables?.release === release}
+                loading={
+                  download.isPending &&
+                  !download.variables?.handover &&
+                  download.variables?.release === release
+                }
                 disabled={download.isPending}
                 onClick={() => {
                   if (detail) download.mutate({ id: detail.id, number: detail.number, release });
@@ -52,6 +61,33 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
               release
             ),
         },
+        {
+          title: '交接说明',
+          width: 108,
+          dataIndex: 'release',
+          key: 'handover',
+          render: (release: string) =>
+            canDownload && detail ? (
+              <Button
+                type="link"
+                size="small"
+                title={'下载 ' + release + ' 交接说明'}
+                loading={
+                  download.isPending &&
+                  download.variables?.handover &&
+                  download.variables.release === release
+                }
+                disabled={download.isPending}
+                onClick={() =>
+                  download.mutate({ id: detail.id, number: detail.number, release, handover: true })
+                }
+              >
+                下载说明
+              </Button>
+            ) : (
+              '—'
+            ),
+        },
         { title: '发布时间', dataIndex: 'createTime', width: 190 },
         { title: '发布说明', dataIndex: 'description', render: (value?: string) => value || '—' },
         { title: '内容摘要', dataIndex: 'digest', width: 205, ellipsis: true },
@@ -61,12 +97,14 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
 }
 
 export function PublishModal({
+  appNumber,
   detail,
   scope,
   busy,
   onClose,
   onPublish,
 }: {
+  appNumber?: string;
   detail: Detail;
   scope: MemberScope;
   busy: boolean;
@@ -149,6 +187,7 @@ export function PublishModal({
           </FormFieldCell>
         </FormFieldGrid>
         <PublicationReview
+          appNumber={appNumber}
           detail={detail}
           scope={scope}
           missing={missing}

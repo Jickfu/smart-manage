@@ -6,6 +6,7 @@ export type Resource = Member & {
   identity: string;
   rules?: string[];
   missing?: boolean;
+  managedElsewhere?: boolean;
 };
 
 export const memberLimit = 100;
@@ -24,7 +25,11 @@ function flowIdentity(key: string, version: number) {
   return 'FLOW:' + key + ':' + version;
 }
 
-export function applicationResources(catalog: Catalog, application: string): Resource[] {
+export function applicationResources(
+  catalog: Catalog,
+  application: string,
+  previous: Record<string, number> = {},
+): Resource[] {
   const bills = catalog.bills.filter((item) => billApplication(item.key) === application);
   const keys = new Set(
     bills.filter((item) => item.objectKind !== 'MASTER_DATA').map((item) => item.key),
@@ -37,7 +42,7 @@ export function applicationResources(catalog: Catalog, application: string): Res
       (keys.has(item.target) || item.target === item.codeKey) &&
       (keys.has(item.source) || keys.has(item.target)),
   );
-  return [
+  const resources: Resource[] = [
     ...bills.map((item) => ({ ...item, kind: 'BILL' as const, identity: 'BILL:' + item.key })),
     ...rules.map((item) => ({ ...item, kind: 'RULE' as const, identity: 'RULE:' + item.key })),
     ...catalog.reports
@@ -60,6 +65,12 @@ export function applicationResources(catalog: Catalog, application: string): Res
         changed: false,
       })),
   ];
+  const managed = new Set(catalog.managed);
+  for (const item of resources) {
+    const identity = memberKey(item);
+    if (managed.has(identity) && !previous[identity]) item.managedElsewhere = true;
+  }
+  return resources;
 }
 
 export function selectedResources(resources: Resource[], selected: Members): Resource[] {
@@ -145,7 +156,9 @@ export function memberSelection(rows: readonly Resource[], options: Resource[]):
 /** 只在用户主动加入时收集本应用的资料依赖。另一个方案已管理的资料可继续作为包外引用。 */
 export function masterDependencies(rows: Resource[], options: Resource[]) {
   const available = new Map(
-    options.filter((item) => item.objectKind === 'MASTER_DATA').map((item) => [item.key, item]),
+    options
+      .filter((item) => item.objectKind === 'MASTER_DATA' && !item.managedElsewhere)
+      .map((item) => [item.key, item]),
   );
   const selected = new Set(rows.filter((item) => item.kind === 'BILL').map((item) => item.key));
   const additions: Resource[] = [];
@@ -164,6 +177,14 @@ export function selectionError(rows: Resource[]) {
   if (rows.length > memberLimit) return '方案成员不能超过 ' + memberLimit + ' 项';
   const missing = rows.find((item) => item.missing);
   if (missing) return resourceName(missing) + '「' + missing.key + '」在目录中不可用，请核对后调整';
+  const occupied = rows.find((item) => item.managedElsewhere);
+  if (occupied)
+    return (
+      resourceName(occupied) +
+      '「' +
+      occupied.key +
+      '」已由其他方案管理，请移除它和依赖它的必选成员'
+    );
   const selected = new Set<string>();
   for (const item of rows) {
     if (item.kind !== 'FLOW') continue;
@@ -180,7 +201,8 @@ export function selectionError(rows: Resource[]) {
       selected.size >
     rows.length
   )
-    return '依赖的单据或转换规则未选全，请重新选择成员并确认';
+    return '依赖的单据、报表或转换规则未选全，请重新选择成员并确认';
+  if (!required.bills.length) return '请至少选择一项已发布的单据或基础资料';
 }
 
 export function publicationVersions(rows: Resource[], directory = false) {

@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.base.fileconfig.constant.FileConfigPermission;
 import sm.domain.sys.development.appsolution.constant.AppSolutionPermission;
 import sm.domain.sys.development.appworkspace.constant.WorkspacePermission;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
@@ -35,6 +36,8 @@ class WorkspaceAccess {
             case "CODE" -> granted(BillObjectPermission.LIST, BillObjectPermission.DETAIL, detail);
             case "RULE" -> StpUtil.hasPermission(BillObjectPermission.LIST) && granted(BillConversionPermission.LIST_PAGE, BillConversionPermission.DETAIL, detail);
             case "REPORT" -> granted(WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, detail);
+            case "PRINT" -> granted(WorkspacePermission.REPORT_CATALOG, WorkspacePermission.PRINT_TEMPLATES, detail);
+            case "STORAGE" -> StpUtil.hasPermission(FileConfigPermission.DETAIL);
             case "HOME" -> StpUtil.hasPermission(WorkspacePermission.HOME_LAYOUT) && allowed("REPORT", true);
             case "SOLUTION" -> granted(AppSolutionPermission.LIST_PAGE, AppSolutionPermission.DETAIL, detail);
             case "FLOW" -> flows.getIfAvailable() != null && (detail ? flows().canInspect() : flows().canList());

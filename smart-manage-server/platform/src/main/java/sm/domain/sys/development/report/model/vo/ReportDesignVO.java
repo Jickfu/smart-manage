@@ -11,5 +11,6 @@ public record ReportDesignVO(
         @Schema(description = "当前并发版本") int version,
         @Schema(description = "发布版本，零表示尚未发布") int publishedVersion,
         @Schema(description = "是否有未发布的修改") boolean changed,
-        @Schema(description = "设计内容") ReportDefinition definition) {
+        @Schema(description = "设计内容") ReportDefinition definition,
+        @Schema(description = "查看详情时用于草稿比较和恢复的正式版") ReportDefinition released) {
 }

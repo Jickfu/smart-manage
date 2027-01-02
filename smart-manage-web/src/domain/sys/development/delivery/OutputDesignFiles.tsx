@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'antd';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { DesignFileInput } from './DesignFileInput';
@@ -29,13 +29,24 @@ export default function OutputDesignFiles(
     application: string;
     disabled: boolean;
     canImport: boolean;
+    verifyExport?: (signal: AbortSignal) => Promise<boolean>;
     pending: File | undefined;
     onSelect: (file: File | undefined) => void;
   },
 ) {
   const fileRef = useRef<HTMLInputElement>(null);
   const feedback = useOperationFeedback();
-  const loading = !!props.pending;
+  const [checking, setChecking] = useState(false);
+  const latest = useRef<typeof props | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    latest.current = props;
+    return () => {
+      latest.current = null;
+    };
+  });
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+  const loading = !!props.pending || checking;
   const key = props.kind === 'report' ? props.model.reportKey : props.model.key;
   const name = props.kind === 'report' ? '报表' : '打印模板';
   useOutputRead(
@@ -101,9 +112,39 @@ export default function OutputDesignFiles(
     () => props.onSelect(undefined),
     '无法载入，请选择当前应用的' + name + ' JSON 文件',
   );
+  async function exportFile() {
+    if (props.disabled || loading || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      if (props.verifyExport) {
+        setChecking(true);
+        const current = await props.verifyExport(controller.signal);
+        if (!latest.current || latest.current.disabled || controller.signal.aborted) return;
+        if (!current || latest.current.model !== props.model) {
+          feedback.warning('设计已变化，请重新核对后导出');
+          return;
+        }
+      }
+      downloadDesignFile(
+        JSON.stringify(
+          { ...(props.kind === 'print' ? { version: 0 } : {}), definition: props.model },
+          null,
+          2,
+        ),
+        key + '.' + props.kind + '.json',
+        feedback.warning,
+      );
+    } catch (error) {
+      if (!controller.signal.aborted) feedback.fromError(error, '无法核对设计导出权限');
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setChecking(false);
+    }
+  }
   return (
     <>
-      {loading && <Button onClick={() => props.onSelect(undefined)}>取消导入</Button>}
+      {props.pending && <Button onClick={() => props.onSelect(undefined)}>取消导入</Button>}
       {props.canImport && (
         <>
           <DesignFileInput
@@ -125,17 +166,8 @@ export default function OutputDesignFiles(
       )}
       <Button
         disabled={props.disabled || loading || !key.split('.')[2]}
-        onClick={() =>
-          downloadDesignFile(
-            JSON.stringify(
-              { ...(props.kind === 'print' ? { version: 0 } : {}), definition: props.model },
-              null,
-              2,
-            ),
-            key + '.' + props.kind + '.json',
-            feedback.warning,
-          )
-        }
+        loading={checking}
+        onClick={() => void exportFile()}
       >
         导出设计
       </Button>

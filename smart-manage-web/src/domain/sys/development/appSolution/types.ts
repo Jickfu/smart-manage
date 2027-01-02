@@ -63,6 +63,8 @@ export type Member = {
   rules?: string[];
   printPurpose?: 'BILL' | 'REPORT';
   codeKey?: string | null;
+  codeVersion?: number | null;
+  workflowEnabled?: boolean;
   key: string;
   name: string;
   version: number;
@@ -77,6 +79,7 @@ export type Catalog = {
   reports: Member[];
   prints?: Member[];
   flows: FlowOption[];
+  managed?: string[];
 };
 
 export type Step = {
@@ -110,7 +113,24 @@ export type DirectoryPlan = {
     decision: string;
   }[];
 };
+export interface SolutionConflict {
+  kind: Step['kind'];
+  key: string;
+  code:
+    | 'DRAFT'
+    | 'OWNERSHIP'
+    | 'BASELINE'
+    | 'RESOURCE'
+    | 'PUBLICATION'
+    | 'DEPENDENCY'
+    | 'NUMBERING';
+  sourceVersion?: number | null;
+  localVersion?: number | null;
+  reason: string;
+}
+
 export type Plan = PackageSummary & {
+  conflicts?: SolutionConflict[];
   directory?: DirectoryPlan | null;
   planId: string;
   readOnly: boolean;

@@ -92,6 +92,18 @@ class SolutionLedger implements SolutionOwnership {
                 .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
+    /** 只返回候选目录中已纳管的成员，不泄露其他方案的名称及来源身份。保存和发布仍独立复核归属。 */
+    List<String> managedKeys(List<String> candidates) {
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.queryForList("""
+            SELECT kind || ':' || resource_key FROM t_sys_app_solution_member
+            WHERE (kind || ':' || resource_key) = ANY(?)
+            ORDER BY kind,resource_key
+            """, String.class, (Object) candidates.toArray(String[]::new));
+    }
+
     SolutionDownloadVO download(long id, String release) {
         var files = jdbc.query("""
             SELECT solution.number,version.archive FROM t_sys_app_solution_release version

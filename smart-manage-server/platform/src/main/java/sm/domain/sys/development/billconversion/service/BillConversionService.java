@@ -57,7 +57,18 @@ public class BillConversionService {
 
     public ConversionVO detail(ConversionIdForm request) {
         check(request.id() != null, "请选择规则");
-        return assembleDetail(mapper.selectById(request.id()));
+        var entity = mapper.selectById(request.id());
+        check(entity != null, "转换规则不存在");
+        ConversionFileVO released = null;
+        if (entity.getPublishedVersion() > 0 && Boolean.TRUE.equals(entity.getChanged())) {
+            var publication = mapper.publication(entity.getNumber());
+            check(publication != null && publication.publishedVersion() == entity.getPublishedVersion() && publication.definition() != null,
+                    "规则发布版本已变化或缺少正式快照，请重新核对");
+            var original = json.readValue(publication.definition(), ConversionSnapshot.class);
+            released = new ConversionFileVO(publication.number(), publication.name(), original.rule(), original.source(), original.target());
+        }
+        var draft = json.readValue(entity.getDraft(), ConversionSnapshot.class);
+        return converter.toVO(entity, draft.rule(), draft.source(), draft.target(), released);
     }
 
     public List<ConversionPluginVO> catalog() {
@@ -151,6 +162,6 @@ public class BillConversionService {
     private ConversionVO assembleDetail(BillConversionEntity entity) {
         check(entity != null, "转换规则不存在");
         var snapshot = json.readValue(entity.getDraft(), ConversionSnapshot.class);
-        return converter.toVO(entity, snapshot.rule(), snapshot.source(), snapshot.target());
+        return converter.toVO(entity, snapshot.rule(), snapshot.source(), snapshot.target(), null);
     }
 }

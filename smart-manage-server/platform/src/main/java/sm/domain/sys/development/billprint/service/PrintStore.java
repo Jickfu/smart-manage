@@ -18,6 +18,7 @@ import sm.domain.sys.development.billprint.contract.PrintDelivery;
 import sm.domain.sys.development.billprint.contract.PrintTemplate;
 import sm.domain.sys.development.billprint.model.vo.PrintDesignVO;
 import sm.domain.sys.development.common.DesignApplications;
+import sm.domain.sys.development.common.DraftConflict;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -40,7 +41,7 @@ class PrintStore implements PrintDelivery {
 
     record State(int version, int revision, PrintTemplate draft, PrintTemplate released) {
         PrintDesignVO view() {
-            return new PrintDesignVO(draft, version, revision, !draft.equals(released));
+            return new PrintDesignVO(draft, version, revision, !draft.equals(released), null);
         }
     }
 
@@ -70,6 +71,29 @@ class PrintStore implements PrintDelivery {
     List<State> designs(String app) {
         application(app);
         return jdbc.query(SELECT + " WHERE starts_with(draft.template_key,?) ORDER BY draft.template_key", this::row, app + ".");
+    }
+
+    PrintDesignVO compare(String app, String key) {
+        application(app);
+        check(key.startsWith(app + "."), "打印模板不属于当前应用");
+        var state = find(key);
+        current(state != null);
+        return new PrintDesignVO(state.draft(), state.version(), state.revision(), !state.draft().equals(state.released()), state.released());
+    }
+
+    /** 只恢复所选模板的草稿。已停用模板的旧来源可能已换版，不能重发、重绑或改写默认项。 */
+    PrintDesignVO restore(PrintTemplate model, int version, int publishedVersion) {
+        check(DesignApplications.pageKey(model.key()), "请核对打印模板编码");
+        var names = model.key().split("\\.");
+        DesignApplications.require(jdbc, names[0], names[1], true);
+        var state = lock(model.key());
+        current(state != null && state.version() == version && state.revision() == publishedVersion && model.equals(state.released()));
+        check(!model.equals(state.draft()), "草稿与正式版相同，无需恢复");
+        current(jdbc.update("""
+                UPDATE t_sys_print_template SET draft=?,version=version+1,update_user=?,update_time=now()
+                 WHERE template_key=? AND version=? AND published_version=?
+                """, json.writeValueAsString(state.released()), user.getUserId(), model.key(), version, publishedVersion) == 1);
+        return new PrintDesignVO(state.released(), version + 1, publishedVersion, false, null);
     }
 
     List<PrintDesignVO.Choice> choices(String key, int version, String purpose) {
@@ -198,7 +222,7 @@ class PrintStore implements PrintDelivery {
         if (publish) {
             jdbc.update("INSERT INTO t_sys_print_version(template_key,published_version,definition,create_user) VALUES(?,?,?,?)", model.key(), revision, body, actor);
         }
-        return new PrintDesignVO(model, version, revision, !publish && (state == null || !model.equals(state.released())));
+        return new PrintDesignVO(model, version, revision, !publish && (state == null || !model.equals(state.released())), null);
     }
 
     @Override
@@ -232,7 +256,7 @@ class PrintStore implements PrintDelivery {
         validate(bound, bill, reportVersion);
         var existing = find(bound.key());
         check(existing == null || existing.draft().sourceKey().equals(bound.sourceKey()) && existing.draft().purpose().equals(bound.purpose()), "已保存模板不能更换来源或用途：" + bound.key());
-        check(existing == null || existing.draft().equals(existing.released()), "打印模板存在现场草稿：" + bound.key());
+        DraftConflict.require(existing == null || existing.draft().equals(existing.released()), existing == null ? 0 : existing.revision(), "打印模板存在现场草稿：" + bound.key());
         defaultAvailable(bound, false);
         int previous = existing == null ? 0 : existing.revision();
         var old = existing == null ? null : existing.released();

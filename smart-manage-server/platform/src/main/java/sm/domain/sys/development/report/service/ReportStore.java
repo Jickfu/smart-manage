@@ -30,7 +30,7 @@ class ReportStore {
 
     record State(long id, int version, int publishedVersion, Long featureId, ReportDefinition draft, ReportDefinition released) {
         ReportDesignVO view() {
-            return new ReportDesignVO(id, version, publishedVersion, version > 0 && !draft.equals(released), draft);
+            return new ReportDesignVO(id, version, publishedVersion, version > 0 && !draft.equals(released), draft, released);
         }
 
         Published<ReportDefinition> publication() {
@@ -40,7 +40,7 @@ class ReportStore {
 
     record Home(int version, int publishedVersion, HomeLayout draft, HomeLayout released) {
         HomeDesignVO view() {
-            return new HomeDesignVO(version, publishedVersion, version > 0 && !draft.equals(released), draft);
+            return new HomeDesignVO(version, publishedVersion, version > 0 && !draft.equals(released), draft, released);
         }
 
         Published<HomeLayout> publication() {

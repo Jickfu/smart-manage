@@ -20,6 +20,7 @@ public record ConversionVO(
         @Schema(description = "目标单定义版本") int targetVersion,
         @Schema(description = "详情返回的规则定义") ConversionRuleForm rule,
         @Schema(description = "保存时的源单结构") BillDescriptor sourceSnapshot,
-        @Schema(description = "保存时的目标单结构") BillDescriptor targetSnapshot) {
+        @Schema(description = "保存时的目标单结构") BillDescriptor targetSnapshot,
+        @Schema(description = "仅详情核对时提供的本地正式规则和对象快照") ConversionFileVO released) {
 
 }

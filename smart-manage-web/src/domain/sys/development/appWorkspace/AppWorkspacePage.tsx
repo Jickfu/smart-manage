@@ -16,7 +16,7 @@ import TemplatesActions from '../billDesign/TemplatesActions';
 import ReleasePlanList from './release/ReleasePlanList';
 import { appWorkspaceApi } from './api';
 import GroupDialog, { type GroupOperation } from './GroupDialog';
-import { ALL } from './groups';
+import { ALL, UNGROUPED } from './groups';
 import { appWorkspaceAccess } from './permissions';
 import RelationsDialog from './RelationsDialog';
 import { resourceActions } from './resourceActions';
@@ -319,6 +319,9 @@ function ResourceList({
         />
         <WorkspaceApplicationActions
           current={current}
+          group={view === 'resources' && !locating && !browser.deleted ? group : undefined}
+          groupName={group === UNGROUPED ? '未分组' : groupNames.get(group)}
+          selected={view === 'resources' ? selected : undefined}
           access={access}
           recentKey={recentKey}
           disabled={pending || !!draft}

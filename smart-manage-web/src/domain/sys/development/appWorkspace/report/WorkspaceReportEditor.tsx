@@ -19,6 +19,7 @@ import type { WorkspaceEditor } from '../useWorkspaceNavigation';
 import { emptyReport, homeIssue, reportIssue, type Draft } from './designModel';
 import HomeFields from './HomeFields';
 import OutputDesignFiles from '../../delivery/OutputDesignFiles';
+import DraftRecovery from '../../delivery/DraftRecovery';
 import ReportFields from './ReportFields';
 
 interface Props {
@@ -28,6 +29,8 @@ interface Props {
   scope: readonly unknown[];
   onEditing: (dirty: boolean) => void;
   onClose: () => void;
+  targetVersion?: number;
+  managed?: boolean;
 }
 
 export default function WorkspaceReportEditor(props: Props) {
@@ -68,7 +71,22 @@ export default function WorkspaceReportEditor(props: Props) {
         ? sources[0]
         : undefined;
   const initial = home || id ? design.data : emptyReport(application, source);
-  if (error || loading || !initial)
+  const moved =
+    props.targetVersion !== undefined &&
+    initial &&
+    initial.publishedVersion !== props.targetVersion;
+  if (error || loading || !initial || moved) {
+    const pending = error ? (
+      <RequestErrorState
+        error={error}
+        onRetry={() => {
+          if (catalog.error) void catalog.refetch();
+          if (design.error) void design.refetch();
+        }}
+      />
+    ) : (
+      <Spin />
+    );
     return (
       <AppModal
         open
@@ -77,19 +95,14 @@ export default function WorkspaceReportEditor(props: Props) {
         onCancel={onClose}
         footer={<Button onClick={onClose}>关闭</Button>}
       >
-        {error ? (
-          <RequestErrorState
-            error={error}
-            onRetry={() => {
-              if (catalog.error) void catalog.refetch();
-              if (design.error) void design.refetch();
-            }}
-          />
+        {moved ? (
+          <Typography.Text type="warning">资源已换版，请返回原任务重新核对</Typography.Text>
         ) : (
-          <Spin />
+          pending
         )}
       </AppModal>
     );
+  }
   return (
     <DesignDialog
       {...props}
@@ -101,6 +114,7 @@ export default function WorkspaceReportEditor(props: Props) {
 }
 
 function DesignDialog({
+  managed,
   title,
   initial,
   catalog,
@@ -118,7 +132,7 @@ function DesignDialog({
   const [local, setLocal] = useState<Draft>();
   const draft = local ?? saved;
   const canSave = !!catalog && (draft.kind === 'REPORT' ? access.save : access.saveHome);
-  const canPublish = draft.kind === 'REPORT' ? access.publish : access.publishHome;
+  const canPublish = !managed && (draft.kind === 'REPORT' ? access.publish : access.publishHome);
   const client = useQueryClient();
   const feedback = useOperationFeedback();
   const confirm = useOperationConfirm();
@@ -230,6 +244,17 @@ function DesignDialog({
             pending={pendingImport}
             onSelect={setPendingImport}
             kind="report"
+            verifyExport={async (signal) => {
+              if (!draft.id) {
+                await appWorkspaceApi.reportCatalog(application, signal);
+                return true;
+              }
+              const current = await appWorkspaceApi.report(application, draft.id, signal);
+              return (
+                current.version === saved.version &&
+                current.publishedVersion === saved.publishedVersion
+              );
+            }}
             application={application}
             model={draft.definition}
             canImport={canSave && !draft.id && !dirty}
@@ -281,6 +306,35 @@ function DesignDialog({
           )}
           {group.choice}
         </Flex>
+        {saved.changed &&
+          saved.publishedVersion > 0 &&
+          (saved.kind === 'REPORT' && saved.id ? (
+            <DraftRecovery
+              saved={saved}
+              dirty={dirty}
+              disabled={busy}
+              read={(signal) => appWorkspaceApi.report(application, saved.id!, signal)}
+              backup={{
+                name: saved.definition.reportKey + '.report.json',
+                content: (definition) => ({ definition }),
+              }}
+              restore={canSave ? (definition) => setLocal({ ...saved, definition }) : undefined}
+            />
+          ) : (
+            saved.kind === 'HOME' && (
+              <DraftRecovery
+                saved={saved}
+                dirty={dirty}
+                disabled={busy}
+                read={(signal) => appWorkspaceApi.homeLayout(application, signal)}
+                backup={{
+                  name: application + '.home.json',
+                  content: (definition) => ({ definition }),
+                }}
+                restore={canSave ? (definition) => setLocal({ ...saved, definition }) : undefined}
+              />
+            )
+          ))}
         {draft.kind === 'REPORT' ? (
           <ReportFields
             model={draft.definition}

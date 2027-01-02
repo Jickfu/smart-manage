@@ -23,7 +23,7 @@ class ReportResponseTests {
         new JsonConfig().customizer().customize(builder);
         var mapper = builder.build();
         var definition = new ReportDefinition("demo.travel.summary", "报销统计", "demo.travel.expense", 1, "actual", "DECIMAL", 2, "元", "MONTH", List.of(), "YEAR");
-        var saved = new ReportDesignVO(Long.MAX_VALUE, 4, 2, true, definition);
+        var saved = new ReportDesignVO(Long.MAX_VALUE, 4, 2, true, definition, null);
         var design = mapper.valueToTree(saved);
         assertThat(design.path("id").stringValue()).isEqualTo(Long.toString(Long.MAX_VALUE));
         assertThat(design.path("version").isNumber()).isTrue();

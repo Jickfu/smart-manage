@@ -136,6 +136,7 @@ public abstract class BillConversionFixture {
         registerProviders();
         context.register(ExcelWorkbookService.class);
         context.registerBean(FileArtifactGateway.class, () -> mock(FileArtifactGateway.class));
+        context.registerBean(sm.system.storage.FileStorageServiceFactory.class, () -> mock(sm.system.storage.FileStorageServiceFactory.class));
         context.scan("sm.domain.sys.development.billexchange.service");
         AttachmentFixture.register(context, session, operator);
         context.scan("sm.domain.sys.development.formula.service", "sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",

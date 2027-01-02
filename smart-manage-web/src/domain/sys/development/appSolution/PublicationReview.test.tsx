@@ -211,6 +211,7 @@ it('发布前区分同码流程和规则的上次交付版本，核对草稿、�
         (cell) => cell.textContent,
       );
     expect(cells('FLOW:repair').join(' ')).toContain('V5 V5 沿用');
+    expect(cells('FLOW:repair').join(' ')).toMatch(/受影响，复核依赖 .*RULE:repair/);
     expect(cells('RULE:repair').join(' ')).toContain('V3 V4 换版');
     expect(cells('BILL:' + request.key).join(' ')).toContain('草稿不交付');
     expect(cells('HOME:demo.repair').join(' ')).toContain('V1 V2 换版');

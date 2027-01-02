@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.common.DraftConflict;
 import sm.domain.sys.development.report.contract.HomeLayout;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
@@ -126,7 +127,7 @@ class ReportDeliveryService implements ReportDelivery {
     }
 
     private static <T> Plan<T> next(String key, boolean exists, Published<T> released, T incoming) {
-        check(!exists || released != null && !released.changed(), "存在现场未发布修改，请先处理：" + key);
+        DraftConflict.require(!exists || released != null && !released.changed(), released == null ? 0 : released.version(), "存在现场未发布修改，请先处理：" + key);
         return revision(released, incoming);
     }
 

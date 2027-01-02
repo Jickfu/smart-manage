@@ -15,13 +15,17 @@ import { appEnabledKeys, appSaveKeys, refreshAppQueries } from '../../base/app/a
 import { appAccess } from '../../base/app/permissions';
 import { appQueryKeys } from '../../base/app/queryKeys';
 import { appWorkspaceApi } from './api';
-import type { WorkspaceApplication } from './types';
+import { ALL } from './groups';
+import type { WorkspaceApplication, WorkspaceResource } from './types';
 import type { WorkspaceAccess } from './useWorkspaceAccess';
 import { useEnterApplication } from './useEnterApplication';
 import PrintTemplates from '../billPrint/PrintTemplates';
 
 interface Props {
   current?: WorkspaceApplication;
+  group?: string;
+  groupName?: string;
+  selected?: WorkspaceResource;
   access: WorkspaceAccess;
   recentKey: readonly unknown[];
   disabled: boolean;
@@ -140,6 +144,36 @@ export default function WorkspaceApplicationActions(props: Props) {
       disabled,
       onClick: () =>
         access.navigation.newPlan(current.domain + '.' + current.app, 'COPY', current.appName),
+    });
+  }
+  if (current && access.create('SOLUTION')) {
+    actions.push({
+      key: 'compose',
+      label: '制作方案',
+      disabled,
+      onClick: () => {
+        const { group, groupName, selected } = props;
+        const context: Record<string, string> = {
+          application: current.domain + '.' + current.app,
+          composeKinds: access.kinds.filter((kind) => kind !== 'SOLUTION').join(','),
+        };
+        // 预选范围不决定新方案所在的工作台分组，分组归属仍由方案保存权限单独控制。
+        if (group && group !== ALL && groupName) {
+          context.composeGroup = group;
+          context.composeGroupName = groupName;
+        }
+        if (
+          selected &&
+          selected.application === context.application &&
+          selected.kind !== 'SOLUTION' &&
+          (selected.status === 'PUBLISHED' || selected.status === 'CHANGED')
+        ) {
+          context.composeKind = selected.kind;
+          context.composeKey = selected.number;
+          context.composeName = selected.name;
+        }
+        access.navigation.compose(context);
+      },
     });
   }
   if (access.install) {
